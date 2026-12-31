@@ -15,7 +15,8 @@ from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.safe_requests import safe_delete, safe_get, safe_patch, safe_post, safe_put
 from apps.core.utils.safe_template import TemplateSecurityError, safe_render
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
-from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory, resolve_gateway_temperature
+from apps.opspilot.metis.llm.common.internal_output import completed_text
+from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.models import LLMModel, WorkflowAttachmentAsset
 from apps.opspilot.services.chat_service import append_reply_language
@@ -37,11 +38,6 @@ def optimize_email_content_with_llm(*, model_id: int, title: str, content: str, 
         model=llm_model.model_name,
         protocol_type=llm_model.protocol_type,
         vendor_type=llm_model.vendor.vendor_type if llm_model.vendor_id else "",
-        temperature=resolve_gateway_temperature(
-            llm_model.model_name,
-            0.2,
-            llm_model.vendor.vendor_type if llm_model.vendor_id else "",
-        ),
         system_message_prompt=append_reply_language(
             "你是邮件正文格式化助手。请将用户提供的邮件正文整理成适合直接发送的 HTML 邮件正文。"
             "要求：保留全部事实信息，不新增未提供的信息；结构清晰、语气专业；"
@@ -61,10 +57,7 @@ def optimize_email_content_with_llm(*, model_id: int, title: str, content: str, 
             HumanMessage(content=request.user_message),
         ]
     )
-    optimized_content = getattr(response, "content", response)
-    if isinstance(optimized_content, list):
-        optimized_content = "\n".join(str(item) for item in optimized_content)
-    optimized_content = str(optimized_content).strip()
+    optimized_content = completed_text(response).strip()
     if not optimized_content:
         raise ValueError(f"通知节点 {node_id} LLM 优化返回空内容")
     return optimized_content

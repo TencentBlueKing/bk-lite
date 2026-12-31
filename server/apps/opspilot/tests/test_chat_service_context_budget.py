@@ -99,7 +99,7 @@ def test_format_chat_server_kwargs_ignores_legacy_suggest_rewrite_and_think_flag
     assert chat_kwargs["enable_suggest"] is False
     assert chat_kwargs["enable_query_rewrite"] is False
     assert chat_kwargs["extra_config"]["show_think"] is False
-    assert chat_kwargs["temperature"] == 1.0
+    assert chat_kwargs["temperature"] is None
 
 
 def test_non_knowledge_chat_always_includes_attachment_tool():

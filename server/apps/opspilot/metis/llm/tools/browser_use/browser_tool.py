@@ -1057,7 +1057,7 @@ async def _browse_website_async(
     try:
         # 初始化 LLM（使用 browser_use.llm.ChatOpenAI）
         if not llm:
-            llm = ChatOpenAI(model="gpt-4o", temperature=0.3)
+            llm = ChatOpenAI(model="gpt-4o", temperature=None)
         executable_path = os.getenv("EXECUTABLE_PATH", None) or None
 
         # DEBUG 模式下显示浏览器窗口，方便调试
@@ -1555,7 +1555,7 @@ def browse_website(
         _validate_url(url)
         llm = ChatOpenAI(
             model=llm_config.model,
-            temperature=0.3,
+            temperature=None,
             api_key=llm_config.openai_api_key,
             base_url=llm_config.openai_api_base,
             http_client=httpx.AsyncClient(verify=False) if getattr(llm_config, "skip_ssl_verify", False) is True else None,
@@ -1691,7 +1691,7 @@ def extract_webpage_info(
 
         llm = ChatOpenAI(
             model=llm_config.model,
-            temperature=0.3,
+            temperature=None,
             api_key=llm_config.openai_api_key,
             base_url=llm_config.openai_api_base,
             http_client=httpx.AsyncClient(verify=False) if getattr(llm_config, "skip_ssl_verify", False) is True else None,

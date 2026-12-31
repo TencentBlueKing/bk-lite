@@ -698,6 +698,41 @@ def test_metric_result_matches_storage_key_to_returned_labels():
     assert absent == []
 
 
+def _stub_metric_remap(mocker, instance_ids):
+    from types import SimpleNamespace
+
+    metric = SimpleNamespace(
+        id=507,
+        name="cpu_usage_percent",
+        monitor_object_id=1,
+        monitor_object=SimpleNamespace(id=1, instance_id_keys=["instance_id"]),
+        unit="%",
+        instance_id_keys=["instance_id"],
+        query="cpu{__$labels__}",
+        dimensions=[{"name": "device"}],
+    )
+    queryset = mocker.Mock()
+    queryset.select_related.return_value.first.return_value = metric
+    mocker.patch("apps.monitor.services.metric_name_collapse.Metric.objects.filter", return_value=queryset)
+    mocker.patch(
+        "apps.monitor.nats.generic_query.metric_name_collapse.plugin_ids_by_instance",
+        return_value={instance_id: {1} for instance_id in instance_ids},
+    )
+    mocker.patch(
+        "apps.monitor.nats.generic_query.collapsed_metric_labels",
+        return_value={"cpu_usage_percent": "CPU 使用率"},
+    )
+    mocker.patch(
+        "apps.monitor.nats.generic_query.resolve_metrics_by_instance",
+        return_value={instance_id: [metric] for instance_id in instance_ids},
+    )
+    mocker.patch(
+        "apps.monitor.nats.generic_query.AuthorizedMetricQueryService._authorize_instances",
+        return_value=(metric.monitor_object, list(instance_ids)),
+    )
+    return metric
+
+
 def test_empty_aggregation_keeps_declared_dimensions(mocker):
     from types import SimpleNamespace
 
@@ -723,6 +758,7 @@ def test_empty_aggregation_keeps_declared_dimensions(mocker):
         "apps.monitor.nats.generic_query._get_nats_actor_scope",
         return_value=(SimpleNamespace(username="admin", domain="domain", is_superuser=False), 1, False, frozenset({1}), False, None),
     )
+    _stub_metric_remap(mocker, ["mock-disk-split-01"])
     mocker.patch("apps.monitor.nats.generic_query.AuthorizedMetricQueryService.prepare", prepare)
     mocker.patch("apps.monitor.nats.generic_query.metric_instance_labels", return_value={})
     queried = mocker.patch("apps.monitor.nats.generic_query.VictoriaMetricsAPI")
@@ -743,6 +779,52 @@ def test_empty_aggregation_keeps_declared_dimensions(mocker):
     queried.return_value.query_range.assert_called_once()
 
 
+def test_query_monitor_metric_accepts_time_and_falls_back_to_time_range(mocker):
+    from types import SimpleNamespace
+
+    from apps.monitor.nats.generic_query import query_monitor_metric
+
+    captured = []
+
+    def validate(**kwargs):
+        captured.append(kwargs["time_range"])
+        raise GenericQueryError("stop-after-time")
+
+    mocker.patch("apps.monitor.nats.generic_query.validate_metric_request", side_effect=validate)
+    mocker.patch(
+        "apps.monitor.nats.generic_query.parse_metric_ids",
+        return_value=[507],
+    )
+    mocker.patch(
+        "apps.monitor.nats.generic_query._get_nats_actor_scope",
+        return_value=(SimpleNamespace(username="admin", domain="domain", is_superuser=False), 1, False, frozenset({1}), False, None),
+    )
+    common = {
+        "metric_id": "507",
+        "monitor_object_id": "1",
+        "instance_ids": ["host-1"],
+        "step": "5m",
+        "user_info": {"user": {"username": "admin"}, "team": "1", "domain": "domain"},
+    }
+    current = ["2026-01-01T00:00:00+00:00", "2026-01-01T06:00:00+00:00"]
+    legacy = ["2026-01-01T00:00:00+00:00", "2026-01-02T00:00:00+00:00"]
+
+    query_monitor_metric(**common, time=current)
+    query_monitor_metric(**common, time_range=legacy)
+    query_monitor_metric(**common, time=current, time_range=legacy)
+
+    assert captured == [current, legacy, current]
+
+    mocker.stopall()
+    mocker.patch(
+        "apps.monitor.nats.generic_query._get_nats_actor_scope",
+        return_value=(SimpleNamespace(username="admin", domain="domain", is_superuser=False), 1, False, frozenset({1}), False, None),
+    )
+    empty = query_monitor_metric(**common)
+    assert empty["result"] is False
+    assert "时间范围" in empty["message"]
+
+
 def test_nats_statistics_uses_persisted_superuser_when_caller_claims_false(mocker):
     from types import SimpleNamespace
 
@@ -755,6 +837,10 @@ def test_nats_statistics_uses_persisted_superuser_when_caller_claims_false(mocke
             captured["user"] = user
             captured["scope"] = organization_scope
 
+        def _authorize_instances(self, monitor_object_id, instance_ids):
+            del self, monitor_object_id
+            return SimpleNamespace(id=1), list(instance_ids)
+
         def prepare(self, payload):
             captured["grouping"] = payload.get("grouping")
             raise RuntimeError("stop after scope")
@@ -763,6 +849,7 @@ def test_nats_statistics_uses_persisted_superuser_when_caller_claims_false(mocke
         "apps.monitor.nats.generic_query._get_nats_actor_scope",
         return_value=(SimpleNamespace(username="admin", domain="domain"), 7, True, frozenset({7, 8}), True, None),
     )
+    _stub_metric_remap(mocker, ["host-1"])
     mocker.patch("apps.monitor.nats.generic_query.AuthorizedMetricQueryService", FakeService)
     result = query_monitor_metric(
         metric_id="507",
@@ -790,6 +877,10 @@ def test_nats_statistics_rejects_forged_superuser_claim_for_object_permissions(m
         def __init__(self, *, user, current_team, include_children, organization_scope=None):
             captured["user"] = user
 
+        def _authorize_instances(self, monitor_object_id, instance_ids):
+            del self, monitor_object_id
+            return SimpleNamespace(id=1), list(instance_ids)
+
         def prepare(self, payload):
             raise RuntimeError("stop after scope")
 
@@ -797,6 +888,7 @@ def test_nats_statistics_rejects_forged_superuser_claim_for_object_permissions(m
         "apps.monitor.nats.generic_query._get_nats_actor_scope",
         return_value=(SimpleNamespace(username="admin", domain="domain"), 7, False, frozenset({7}), False, None),
     )
+    _stub_metric_remap(mocker, ["host-1"])
     mocker.patch("apps.monitor.nats.generic_query.AuthorizedMetricQueryService", FakeService)
     query_monitor_metric(
         metric_id="507",

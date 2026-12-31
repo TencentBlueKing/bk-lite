@@ -3,7 +3,7 @@
 # @Time: 2025/7/14 17:22
 # @Author: windyzhao
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
@@ -45,7 +45,7 @@ from apps.operation_analysis.services.display_service import (
     resume_grant,
     serialize_grant,
 )
-from apps.operation_analysis.services.share_service import ShareLinkInvalid, SharePermissionDenied, create_or_get_share
+from apps.operation_analysis.services.share_service import ShareLinkInvalid, SharePermissionDenied, can_view_canvas, create_or_get_share
 from apps.operation_analysis.services.user_messages import oa_message
 from config.drf.pagination import CustomPageNumberPagination
 
@@ -98,7 +98,12 @@ def _ensure_canvas_partial_update_authorized(instance, request):
 
 
 def _copy_canvas_response(viewset, request, *, log_action: str):
+    from apps.operation_analysis.services.canvas.copy_service import _ensure_source_visible
+
     source = viewset.get_object()
+    _ensure_source_visible(viewset, request, source)
+    if hasattr(viewset, "_ensure_canvas_operate"):
+        viewset._ensure_canvas_operate(request, source)
     instance = copy_canvas(viewset=viewset, request=request, source=source)
     response = Response(viewset.get_serializer(instance).data, status=201)
     log_ops_analysis_success(request, response, "create", log_action.format(name=instance.name))
@@ -174,6 +179,9 @@ def _partial_update_with_auth(viewset, request, *args, **kwargs):
     if getattr(instance, "is_build_in", False):
         return partial_update_groups_with_auth(viewset, request, instance)
 
+    if hasattr(viewset, "_ensure_canvas_operate"):
+        viewset._ensure_canvas_operate(request, instance)
+
     user = getattr(request, "user", None)
     data = request.data
     org_field = viewset.ORGANIZATION_FIELD
@@ -220,11 +228,9 @@ def _execute_with_clean_validation_error(handler):
 
 class BuiltinVisibleMixin:
     """
-    运营分析目录/画布：可见性仅按组织归属过滤。
+    运营分析目录/轮播：可见性仅按组织归属过滤。
 
-    功能动作（查看/编辑/删除）仍由 HasPermission 功能权限控制；
-    不依赖系统管理实例数据权限或 created_by。
-    内置对象 retrieve 仍可直接返回序列化结果。
+    目录只作为分组，不单独配置目录实例权限。
     """
 
     def get_queryset_by_permission(self, request, queryset, permission_key=None):
@@ -258,6 +264,58 @@ class BuiltinVisibleMixin:
             serializer = self.get_serializer(instance)
             return Response(serializer.data)
         return super().retrieve(request, *args, **kwargs)
+
+
+class CanvasDataPermissionMixin:
+    """画布：实例规则 ∪ 整组织授权；内置画布保持既定可见；不保留创建人豁免。"""
+
+    def get_queryset_by_permission(self, request, queryset, permission_key=None):
+        permitted = AuthViewSet.get_queryset_by_permission(self, request, queryset, permission_key)
+        _ct, _ic, _of, org_query = self.filter_by_group(queryset, request, request.user)
+        builtins = queryset.filter(org_query, is_build_in=True)
+        return (permitted | builtins).distinct()
+
+    def get_has_permission(self, user, instance, current_team, is_list=False, is_check=False, include_children=False):
+        if not is_list and getattr(instance, "is_build_in", False):
+            # 内置画布保持既定组织可见；include_children 时展开子组织。
+            from apps.operation_analysis.services.data_permission import builtin_org_visible
+
+            return builtin_org_visible(self, user, instance, current_team, include_children)
+        return AuthViewSet.get_has_permission(
+            self,
+            user,
+            instance,
+            current_team,
+            is_list=is_list,
+            is_check=is_check,
+            include_children=include_children,
+        )
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if getattr(instance, "is_build_in", False):
+            serializer = self.get_serializer(instance)
+            return Response(serializer.data)
+        return super().retrieve(request, *args, **kwargs)
+
+    def _ensure_canvas_operate(self, request, instance):
+        from apps.operation_analysis.services.data_permission import require_operate
+
+        if getattr(instance, "is_build_in", False):
+            return
+        require_operate(request, instance, self.permission_key)
+
+    def update(self, request, *args, **kwargs):
+        self._ensure_canvas_operate(request, self.get_object())
+        return super().update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        self._ensure_canvas_operate(request, self.get_object())
+        return super().partial_update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        self._ensure_canvas_operate(request, self.get_object())
+        return super().destroy(request, *args, **kwargs)
 
 
 class DirectoryModelViewSet(BuiltinVisibleMixin, AuthViewSet):
@@ -334,9 +392,13 @@ def _import_update_canvas(viewset, request):
 
     instance = viewset.get_object()
     _raise_if_builtin(instance, "编辑")
+    if hasattr(viewset, "_ensure_canvas_operate"):
+        viewset._ensure_canvas_operate(request, instance)
     access_error = viewset._validate_update_access(request, instance, {})
     if access_error is not None:
-        return access_error
+        from rest_framework.exceptions import PermissionDenied
+
+        raise PermissionDenied(oa_message("messages.canvas_edit_denied", "无权编辑该画布"))
 
     serializer = ImportUpdateRequestSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
@@ -374,7 +436,7 @@ class CanvasImportUpdateMixin:
         return _import_update_canvas(self, request)
 
 
-class CanvasModelViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, AuthViewSet):
+class CanvasModelViewSet(CanvasImportUpdateMixin, CanvasDataPermissionMixin, AuthViewSet):
     """使用标准画布权限、组织范围和内置保护的五类资源。网络拓扑有独立的实例写权限。"""
 
     canvas: CanvasTypeMeta
@@ -402,6 +464,7 @@ class CanvasModelViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, AuthViewS
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
         _raise_if_builtin(instance, "编辑")
+        self._ensure_canvas_operate(request, instance)
         response = _execute_with_clean_validation_error(lambda: super(CanvasModelViewSet, self).update(request, *args, **kwargs))
         name = get_response_name(response, request.data.get("name", instance.name))
         log_ops_analysis_success(request, response, "update", f"编辑{self.canvas.node_label}: {name}")
@@ -421,6 +484,7 @@ class CanvasModelViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, AuthViewS
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
         _raise_if_builtin(instance, "删除")
+        self._ensure_canvas_operate(request, instance)
         name = instance.name
         response = super(CanvasModelViewSet, self).destroy(request, *args, **kwargs)
         log_ops_analysis_success(request, response, "delete", f"删除{self.canvas.node_label}: {name}")
@@ -455,6 +519,7 @@ class SubscribableCanvasViewSet(CanvasModelViewSet):
 
         instance = self.get_object()
         _raise_if_builtin(instance, "删除")
+        self._ensure_canvas_operate(request, instance)
         name = instance.name
         with transaction.atomic():
             adapter = get_canvas_report_adapter(self.canvas.object_type)
@@ -552,6 +617,8 @@ class ScreenModelViewSet(SubscribableCanvasViewSet):
     def _display_screen(self, request):
         screen = self.get_object()
         space_id = self._parse_current_team_cookie(request)
+        if not can_view_canvas(user=request.user, resource=screen, resource_type="screen", space_id=space_id):
+            raise PermissionDenied(oa_message("messages.share_denied_screen", "无权分享该大屏"))
         return screen, space_id
 
     @HasPermission("view-View")

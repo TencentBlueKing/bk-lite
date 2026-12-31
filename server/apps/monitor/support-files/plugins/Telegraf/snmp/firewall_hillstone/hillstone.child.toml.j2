@@ -121,12 +121,12 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["hillstone"]
+        instance_id = ["{{ instance_id }}"]
 # ---- 电源状态归一：good(0)→1，notInstalled(1,空位)→1，warning(2)/failure(3)/failureOrPoweredOff(4)/unsupported(5)→2。----
 [[processors.enum]]
     namepass = ["device_psu"]
     [processors.enum.tagpass]
-        brand = ["hillstone"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -137,7 +137,7 @@ def apply(metric):
 [[processors.enum]]
     namepass = ["device_fan"]
     [processors.enum.tagpass]
-        brand = ["hillstone"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

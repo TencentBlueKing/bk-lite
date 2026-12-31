@@ -3,10 +3,12 @@ from unittest.mock import patch
 import pytest
 
 from apps.cmdb.nats import nats
+from apps.cmdb.utils.permission_util import InstanceCountPermission
 
 USER_INFO = {"team": 1, "user": "alice", "language": "zh-CN"}
 MODEL_PERMISSIONS = {1: {"inst_names": []}}
 INSTANCE_PERMISSIONS = {1: {"inst_names": []}}
+INSTANCE_COUNT_PERMISSION = InstanceCountPermission(permissions_map=INSTANCE_PERMISSIONS)
 
 
 @pytest.mark.unit
@@ -54,7 +56,7 @@ class TestClassificationModelInstanceCounts:
     @patch.object(nats.InstanceManage, "model_inst_count")
     @patch.object(nats.ModelManage, "search_model")
     @patch.object(nats.ClassificationManage, "search_model_classification")
-    @patch.object(nats, "_build_nats_permission_map", return_value=INSTANCE_PERMISSIONS)
+    @patch.object(nats, "_build_nats_instance_count_permission", return_value=INSTANCE_COUNT_PERMISSION)
     @patch.object(nats, "_build_nats_model_permission_map", return_value=MODEL_PERMISSIONS)
     def test_filters_zero_and_sorts_count_desc_then_name(
         self,
@@ -92,7 +94,12 @@ class TestClassificationModelInstanceCounts:
             permissions_map=MODEL_PERMISSIONS,
             classification_ids=["middleware"],
         )
-        count_mock.assert_called_once_with(permissions_map=INSTANCE_PERMISSIONS)
+        count_mock.assert_called_once_with(
+            permissions_map=INSTANCE_PERMISSIONS,
+            creator="alice",
+            permission_by_model=None,
+            fallback_permissions_map=None,
+        )
 
     @pytest.mark.parametrize("classification_id", [None, "", "   "])
     def test_returns_empty_items_for_blank_classification(self, classification_id):
@@ -122,7 +129,7 @@ class TestClassificationModelInstanceCounts:
         "search_model_classification",
         return_value=[{"classification_id": "middleware", "classification_name": "中间件"}],
     )
-    @patch.object(nats, "_build_nats_permission_map", return_value=INSTANCE_PERMISSIONS)
+    @patch.object(nats, "_build_nats_instance_count_permission", return_value=INSTANCE_COUNT_PERMISSION)
     @patch.object(nats, "_build_nats_model_permission_map", return_value=None)
     def test_returns_empty_items_without_model_permission(self, model_permission_mock, instance_permission_mock, classifications_mock):
         assert nats.get_classification_model_instance_counts(classification_id="middleware", user_info=USER_INFO) == {
@@ -138,7 +145,7 @@ class TestClassificationModelInstanceCounts:
         "search_model_classification",
         return_value=[{"classification_id": "middleware", "classification_name": "中间件"}],
     )
-    @patch.object(nats, "_build_nats_permission_map", return_value=None)
+    @patch.object(nats, "_build_nats_instance_count_permission", return_value=None)
     @patch.object(nats, "_build_nats_model_permission_map", return_value=MODEL_PERMISSIONS)
     def test_returns_empty_items_without_instance_permission(self, model_permission_mock, instance_permission_mock, classifications_mock):
         assert nats.get_classification_model_instance_counts(classification_id="middleware", user_info=USER_INFO) == {

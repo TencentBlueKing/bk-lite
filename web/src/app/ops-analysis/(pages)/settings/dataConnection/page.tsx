@@ -12,6 +12,7 @@ import OpsAnalysisSettingsListShell from '@/app/ops-analysis/components/ops-anal
 import { useTranslation } from '@/utils/i18n';
 import { DataConnectionItem } from '@/app/ops-analysis/types/dataConnection';
 import { useDataConnectionApi } from '@/app/ops-analysis/api/dataConnection';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 
 const DataConnectionPage: React.FC = () => {
@@ -34,6 +35,7 @@ const DataConnectionPage: React.FC = () => {
   const [testingId, setTestingId] = useState<number | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
+  const [modalMode, setModalMode] = useState<'add' | 'edit' | 'view'>('add');
   const [currentRow, setCurrentRow] = useState<DataConnectionItem | undefined>();
 
   const typeLabels: Record<string, string> = {
@@ -43,8 +45,9 @@ const DataConnectionPage: React.FC = () => {
     elasticsearch: 'Elasticsearch',
   };
 
-  const handleEdit = (type: 'add' | 'edit', row?: DataConnectionItem) => {
-    if (type === 'edit' && row) {
+  const handleEdit = (type: 'add' | 'edit' | 'view', row?: DataConnectionItem) => {
+    setModalMode(type);
+    if (type !== 'add' && row) {
       setCurrentRow(row);
     } else {
       setCurrentRow(undefined);
@@ -128,6 +131,7 @@ const DataConnectionPage: React.FC = () => {
       width: 100,
       render: (value: boolean, row: DataConnectionItem) => (
         <PermissionWrapper requiredPermissions={['Edit']}>
+          {hasInstanceOperate(row.permissions) ? (
           <Switch
             size="small"
             checked={!!value}
@@ -135,6 +139,7 @@ const DataConnectionPage: React.FC = () => {
             disabled={togglingId !== null && togglingId !== row.id}
             onChange={(checked) => handleToggleActive(row, checked)}
           />
+          ) : null}
         </PermissionWrapper>
       ),
     }),
@@ -154,6 +159,8 @@ const DataConnectionPage: React.FC = () => {
       fixed: 'right' as const,
       render: (_: unknown, row: DataConnectionItem) => (
         <div className="space-x-4">
+          {hasInstanceOperate(row.permissions) ? (
+            <>
           <PermissionButton permission="Edit"
             type="link"
             size="small"
@@ -178,6 +185,16 @@ const DataConnectionPage: React.FC = () => {
           >
             {t('common.delete')}
           </PermissionButton>
+            </>
+          ) : (
+            <PermissionButton permission="View"
+              type="link"
+              size="small"
+              onClick={() => handleEdit('view', row)}
+            >
+              {t('common.view')}
+            </PermissionButton>
+          )}
         </div>
       ),
     },
@@ -202,6 +219,7 @@ const DataConnectionPage: React.FC = () => {
       modal={(
         <OperateModal
           open={modalVisible}
+          mode={modalMode}
           currentRow={currentRow}
           onClose={() => setModalVisible(false)}
           onSuccess={() => {

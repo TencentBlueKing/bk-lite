@@ -400,6 +400,13 @@ def test_generic_query_seed_uses_chart_driven_filters_and_order():
         assert _param(center, name).get("hidden") is not True
     assert _param(center, "source")["inputConfig"]["optionsSource"]["sourceRef"]["value"] == "告警来源列表::alert/list_alert_source_options"
     metric = sources["monitor/query_monitor_metric"]
+    metric_time = _param(metric, "time")
+    assert metric_time["type"] == "timeRange"
+    assert metric_time["filterType"] == "filter"
+    assert metric_time["alias_name"] == "时间范围"
+    assert metric_time["required"] is True
+    assert metric_time["value"] == 360
+    assert "time_range" not in {param["name"] for param in metric["params"]}
     metric_filters = _param(metric, "filters")
     assert metric_filters["type"] == "conditionFilter"
     assert metric_filters["inputConfig"]["fields"]["queryParams"]["metric_id"] == {"ref": "metric_id"}
@@ -418,7 +425,19 @@ def test_generic_query_seed_uses_chart_driven_filters_and_order():
     instance_picker = _param(metric, "instance_ids")["inputConfig"]["optionsSource"]["queryParams"]
     assert "analysis_mode" not in instance_picker
     assert _param(metric, "metric_id")["inputConfig"]["optionsSource"]["labelField"] == "option_label"
-    assert _param(metric, "metric_id")["inputConfig"]["optionsSource"]["queryParams"] == {"monitor_obj_id": {"ref": "monitor_object_id"}}
+    assert _param(metric, "metric_id")["inputConfig"]["optionsSource"]["queryParams"] == {
+        "monitor_obj_id": {"ref": "monitor_object_id"},
+        "instance_ids": {"ref": "instance_ids"},
+    }
+    assert _param(metric, "metric_id")["inputConfig"]["optionsSource"]["emptyUpstreamHintKey"] == "dashboard.selectInstanceFirst"
+    assert _param(metric, "metric_id")["value"] == []
+    assert _param(metric, "metric_id")["filterType"] == "params"
+    assert _param(metric, "metric_id")["inputConfig"]["multiple"] is True
+    assert _param(metric, "metric_id")["inputConfig"]["maxCount"] == 5
+    assert _param(metric, "filters")["inputConfig"]["fields"]["queryParams"] == {
+        "metric_id": {"ref": "metric_id"},
+        "instance_ids": {"ref": "instance_ids"},
+    }
     visible = [item["name"] for item in metric["params"] if not item.get("hidden")]
     assert visible.index("monitor_object_id") < visible.index("instance_ids") < visible.index("metric_id")
     metric_fields = {field["key"]: field for field in metric["field_schema"]}
@@ -437,6 +456,8 @@ def test_generic_query_seed_uses_chart_driven_filters_and_order():
         "time",
         "value",
         "unit",
+        "metric_name",
+        "metric_label",
     ]
 
 
@@ -866,9 +887,45 @@ def test_monitor_metrics_option_source_uses_fixed_compact_param():
     assert compact["value"] == "true"
     option_label = next(field for field in source["field_schema"] if field["key"] == "option_label")
     assert option_label["title"] == "选项名"
+    assert all(param["name"] != "collapse_by_name" for param in source["params"])
+    instance_ids = next(param for param in source["params"] if param["name"] == "instance_ids")
+    assert instance_ids["filterType"] == "params"
     resolved = _resolve_request_params(
         SimpleNamespace(rest_api=source["rest_api"], params=source["params"]),
-        {"monitor_obj_id": "12"},
+        {"monitor_obj_id": "12", "instance_ids": ["host-1"]},
     )
     assert resolved["monitor_obj_id"] == "12"
+    assert resolved["instance_ids"] == ["host-1"]
     assert resolved["compact"] == "true"
+    assert "collapse_by_name" not in resolved
+    dimensions = next(item for item in data if item.get("key") == "监控指标维度::monitor/list_metric_dimensions")
+    assert next(param for param in dimensions["params"] if param["name"] == "instance_ids")["filterType"] == "params"
+
+
+def test_query_monitor_metric_accepts_time_and_legacy_time_range():
+    from datetime import datetime, timedelta, timezone
+
+    from apps.operation_analysis.views.datasource_view import _resolve_request_params
+
+    source = _sources()["monitor/query_monitor_metric"]
+    instance = SimpleNamespace(rest_api=source["rest_api"], params=source["params"])
+    now = datetime.now(timezone.utc)
+
+    current = _resolve_request_params(instance, {"time": 360})
+    start, end = current["time"]
+    assert "time_range" not in current
+    assert datetime.fromisoformat(end) - datetime.fromisoformat(start) == timedelta(minutes=360)
+    assert abs((datetime.fromisoformat(end) - now).total_seconds()) < 5
+
+    legacy = _resolve_request_params(instance, {"time_range": 1440})
+    legacy_start, legacy_end = legacy["time"]
+    assert "time_range" not in legacy
+    assert datetime.fromisoformat(legacy_end) - datetime.fromisoformat(legacy_start) == timedelta(minutes=1440)
+
+    preferred = _resolve_request_params(instance, {"time": 360, "time_range": 1440})
+    preferred_start, preferred_end = preferred["time"]
+    assert datetime.fromisoformat(preferred_end) - datetime.fromisoformat(preferred_start) == timedelta(minutes=360)
+
+    defaulted = _resolve_request_params(instance, {})
+    default_start, default_end = defaulted["time"]
+    assert datetime.fromisoformat(default_end) - datetime.fromisoformat(default_start) == timedelta(minutes=360)

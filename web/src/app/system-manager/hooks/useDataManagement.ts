@@ -131,11 +131,12 @@ export function useDataList({ clientId }: UseDataListParams) {
 interface UseModuleConfigParams {
   clientId: string | null;
   suppressErrorNotification?: boolean;
+  groupId?: string;
 }
 
-export function useModuleConfig({ clientId, suppressErrorNotification = false }: UseModuleConfigParams) {
+export function useModuleConfig({ clientId, suppressErrorNotification = false, groupId }: UseModuleConfigParams) {
   const { locale } = useTranslation();
-  const catalogKey = clientId ? `${clientId}:${locale}` : null;
+  const catalogKey = clientId ? `${clientId}:${locale}:${groupId || ''}` : null;
   const [supportedModules, setSupportedModules] = useState<string[]>([]);
   const [moduleConfigLoading, setModuleConfigLoading] = useState(() => Boolean(clientId));
   const [moduleConfigs, setModuleConfigs] = useState<ModuleItem[]>([]);
@@ -177,7 +178,7 @@ export function useModuleConfig({ clientId, suppressErrorNotification = false }:
     setModuleConfigLoading(true);
     try {
       const modules = await getAppModulesRef.current({
-        params: { app: requestClient },
+        params: requestClient === 'cmdb' && groupId ? { app: requestClient, group_id: groupId } : { app: requestClient },
         ...(suppressErrorNotification ? { suppressErrorNotification: true } : {}),
       });
       if (loadingForRef.current !== requestKey) {
@@ -208,7 +209,7 @@ export function useModuleConfig({ clientId, suppressErrorNotification = false }:
         setModuleConfigLoading(false);
       }
     }
-  }, [catalogKey, clientId, suppressErrorNotification]);
+  }, [catalogKey, clientId, groupId, suppressErrorNotification]);
 
   return {
     supportedModules,
@@ -240,7 +241,7 @@ export async function buildRuleFields(
     return {};
   }
   const catalog = await getAppModules({
-    params: { app },
+    params: app === 'cmdb' && groupId ? { app, group_id: groupId } : { app },
     suppressErrorNotification: true,
   });
   if (!Array.isArray(catalog) || catalog.length === 0) {

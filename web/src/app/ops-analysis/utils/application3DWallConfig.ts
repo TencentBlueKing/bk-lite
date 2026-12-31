@@ -1,5 +1,6 @@
 export const APPLICATION3D_WALL_PAGE_SIZE_MIN = 1;
 export const APPLICATION3D_WALL_PAGE_SIZE_DEFAULT = 24;
+export const APPLICATION3D_WALL_PAGE_SIZE_STANDARD = 25;
 export const APPLICATION3D_WALL_DWELL_MIN = 5;
 export const APPLICATION3D_WALL_DWELL_MAX = 60;
 export const APPLICATION3D_WALL_DWELL_DEFAULT = 10;
@@ -52,3 +53,9 @@ export const resolveApplication3DWallConfig = (
   ),
   pageEffect: isPageEffect(raw?.pageEffect) ? raw.pageEffect : 'slide',
 });
+
+export const createApplication3DWallConfig = (): Application3DWallConfig =>
+  resolveApplication3DWallConfig({
+    pageSize: APPLICATION3D_WALL_PAGE_SIZE_STANDARD,
+    alarmPageSize: APPLICATION3D_WALL_PAGE_SIZE_STANDARD,
+  });

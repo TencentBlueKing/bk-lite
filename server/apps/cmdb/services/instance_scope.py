@@ -58,7 +58,7 @@ def query_outgoing_edges(src_uuids: list[str], src_model_id: str, dst_model_id: 
     return kept
 
 
-def _visible_instances(inst_uuids: list[str], permission_map, user) -> list[dict]:
+def _visible_instances(inst_uuids: list[str], permission_map, user, permission_by_model=None, fallback_permissions_map=None) -> list[dict]:
     if not inst_uuids:
         return []
     rows = InstanceManage.query_entity_by_uuids(list(inst_uuids)) or []
@@ -69,13 +69,25 @@ def _visible_instances(inst_uuids: list[str], permission_map, user) -> list[dict
         inst_uuid = optional_inst_uuid(row.get("inst_uuid"))
         if not inst_uuid:
             continue
-        if permission_map and not InstanceManage._has_topology_view_permission(row, permission_map, user=user):
+        row_map = permission_map
+        if permission_by_model is not None:
+            from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
+
+            row_map = CmdbRulesFormatUtil.permission_map_for_instance(
+                row,
+                permission_map,
+                permission_by_model=permission_by_model,
+                fallback_permissions_map=fallback_permissions_map,
+            )
+        if row_map and not InstanceManage._has_topology_view_permission(row, row_map, user=user):
             continue
         by_uuid[inst_uuid] = row
     return [by_uuid[inst_uuid] for inst_uuid in inst_uuids if inst_uuid in by_uuid]
 
 
-def resolve_room_rack_devices(room_uuid: str, permission_map=None, user=None) -> RoomRackDevices:
+def resolve_room_rack_devices(
+    room_uuid: str, permission_map=None, user=None, permission_by_model=None, fallback_permissions_map=None
+) -> RoomRackDevices:
     """机房 → 机柜 → 设备。直接挂在机房上、没有经过机柜的设备不进入结果。"""
     normalized_room = optional_inst_uuid(room_uuid)
     if not normalized_room:
@@ -91,7 +103,17 @@ def resolve_room_rack_devices(room_uuid: str, permission_map=None, user=None) ->
             continue
         seen_racks.add(rack_uuid)
         rack_uuids.append(rack_uuid)
-    racks = [item for item in _visible_instances(rack_uuids, permission_map, user) if item.get("model_id") == RACK_MODEL_ID]
+    racks = [
+        item
+        for item in _visible_instances(
+            rack_uuids,
+            permission_map,
+            user,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
+        )
+        if item.get("model_id") == RACK_MODEL_ID
+    ]
     devices_by_rack = {item["inst_uuid"]: [] for item in racks if item.get("inst_uuid")}
     if not devices_by_rack:
         return RoomRackDevices(racks=racks, devices_by_rack_uuid={})
@@ -116,7 +138,15 @@ def resolve_room_rack_devices(room_uuid: str, permission_map=None, user=None) ->
             device_uuids.append(device_uuid)
     visible_devices = {
         item["inst_uuid"]: item
-        for item in filter_rack_placeable_devices(_visible_instances(device_uuids, permission_map, user))
+        for item in filter_rack_placeable_devices(
+            _visible_instances(
+                device_uuids,
+                permission_map,
+                user,
+                permission_by_model=permission_by_model,
+                fallback_permissions_map=fallback_permissions_map,
+            )
+        )
         if item.get("inst_uuid")
     }
     for rack_uuid, device_uuid in pairs:

@@ -53,7 +53,7 @@ from apps.operation_analysis.services.network_topology.runtime import NetworkTop
 from apps.operation_analysis.services.network_topology.weops_adapter import WeOpsTopologyAdapter, WeOpsTopologyAdapterError
 from apps.operation_analysis.services.user_messages import oa_message
 from apps.operation_analysis.views.view import (
-    BuiltinVisibleMixin,
+    CanvasDataPermissionMixin,
     CanvasImportUpdateMixin,
     _copy_canvas_response,
     _create_canvas_share_response,
@@ -92,7 +92,7 @@ class NetworkTopologyFeaturePermission(permissions.BasePermission):
         return bool(required.intersection(user_permissions if isinstance(user_permissions, set) else set()))
 
 
-class NetworkTopologyViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, AuthViewSet):
+class NetworkTopologyViewSet(CanvasImportUpdateMixin, CanvasDataPermissionMixin, AuthViewSet):
     """DRF view for the canvas CRUD + WeOps-aware actions."""
 
     queryset = NetworkTopology.objects.all()
@@ -159,8 +159,7 @@ class NetworkTopologyViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, AuthV
         ``{"detail": ..., "data": ...}`` 形式 —— :class:`CustomRenderer`
         会用 ``detail`` 直接填到顶层的 ``message`` 字段,避免把整个
         ``data`` dict 序列化成 ``"data:{...}"`` 这种 Python repr 字符串
-        显示到 antd ``message.error`` 上
-        (specs/capabilities/legacy-requirements-运营分析-20260707-运营分析-网络拓扑大屏需求设计.md §6.1)。
+        显示到 antd ``message.error`` 上。
         """
         message = str(exc) or exc.code
         body = {

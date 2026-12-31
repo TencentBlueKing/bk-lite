@@ -14,15 +14,6 @@ const useCollectorMenuItem = () => {
           type: 'edit',
         },
       },
-      {
-        key: 'upload',
-        role: 'AddPacket',
-        title: t('node-manager.packetManage.uploadPackage'),
-        config: {
-          title: t('node-manager.packetManage.uploadPackage'),
-          type: 'upload',
-        },
-      },
     ],
     [t]
   );

@@ -1158,6 +1158,13 @@ class Qcloud(object):
 
         resources = kwargs.get("context", {}).get("resources", [])
         bk_obj_id = resources[0]["bk_obj_id"]
+        from common.cmp.cloud_apis.resource_apis.qcloud_extra_monitor import (
+            EXTRA_MONITOR_OBJECTS,
+            collect_extra_monitor_data,
+        )
+
+        if bk_obj_id in EXTRA_MONITOR_OBJECTS:
+            return collect_extra_monitor_data(self, bk_obj_id, kwargs)
         namespace = self.BK_OBJ_ID_NS_MAP.get(bk_obj_id)
         default_metrics = self.BK_OBJ_ID_METRICS.get(bk_obj_id)
         metrics = kwargs.get("Metrics", default_metrics) or default_metrics
@@ -3298,6 +3305,9 @@ class Qcloud(object):
             "qcloud_serverless": self.list_tke_serverless_cluster(**kwargs),
         }
         data = {key: response["data"] if response["result"] else [] for key, response in responses.items()}
+        from common.cmp.cloud_apis.resource_apis.qcloud_extra_monitor import list_extra_monitor_resources
+
+        data.update(list_extra_monitor_resources(self))
         return {"result": True, "data": data}
 
 

@@ -57,10 +57,19 @@ describe('资产页默认模型', () => {
     });
   });
 
-  it('地址里的模型已不存在时改用指定分组的第一个模型', () => {
-    expect(resolveDefaultAssetSelection(groups, 'database', 'missing')).toMatchObject({
+  it('地址指定的模型不在当前模型树时仍打开该模型', () => {
+    expect(resolveDefaultAssetSelection(groups, 'database', 'missing')).toEqual({
       groupId: 'database',
-      modelId: 'mysql',
+      modelId: 'missing',
+      models: groups[2].list,
+    });
+  });
+
+  it('地址指定的模型不在树里且未给分组时仍打开该模型', () => {
+    expect(resolveDefaultAssetSelection(groups, '', 'p398mhosta')).toEqual({
+      groupId: '',
+      modelId: 'p398mhosta',
+      models: [],
     });
   });
 

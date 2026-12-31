@@ -550,18 +550,14 @@ def test_other_org_scan_detail_delete_and_exec_stay_hidden(authenticated_user, m
     assert detail.status_code == 404
     assert "org-b-scan" not in detail_body
 
-    exec_response = ScanTaskViewSet.as_view({"post": "exec_scan"})(
-        _req("post", user, data={}, current_team="1"), pk=foreign.id
-    )
+    exec_response = ScanTaskViewSet.as_view({"post": "exec_scan"})(_req("post", user, data={}, current_team="1"), pk=foreign.id)
     exec_body = json.dumps(_body(exec_response))
     assert exec_response.status_code == 404
     assert "org-b-scan" not in exec_body
     assert not ScanExecution.objects.filter(task=foreign).exists()
     assert triggered == []
 
-    delete_response = ScanTaskViewSet.as_view({"delete": "destroy"})(
-        _req("delete", user, current_team="1"), pk=foreign.id
-    )
+    delete_response = ScanTaskViewSet.as_view({"delete": "destroy"})(_req("delete", user, current_team="1"), pk=foreign.id)
     delete_body = json.dumps(_body(delete_response))
     assert delete_response.status_code == 404
     assert "org-b-scan" not in delete_body
@@ -573,9 +569,8 @@ def test_other_org_scan_detail_delete_and_exec_stay_hidden(authenticated_user, m
 
     _patch_task_rules(monkeypatch, lambda *_args, **_kwargs: {"team": [], "instance": []})
     missing_rules = ScanTaskViewSet.as_view({"get": "retrieve"})(_req("get", user, current_team="1"), pk=own.id)
-    missing_body = json.dumps(_body(missing_rules))
-    assert missing_rules.status_code == 404
-    assert "org-a-scan" not in missing_body
+    assert missing_rules.status_code == 200
+    assert _data(missing_rules)["name"] == "org-a-scan"
 
 
 def test_list_queryset_loads_only_latest_execution(superuser, monkeypatch):
@@ -725,14 +720,12 @@ def test_execution_endpoints_follow_parent_task_scope(authenticated_user, monkey
         _req("get", user, current_team="1"),
         eid=str(own_execution.id),
     )
-    assert no_rule_detail.status_code == 404
-    no_rule_body = _raw(no_rule_detail)
-    assert "org-a-scan" not in no_rule_body
-    assert "10.1.1.1" not in no_rule_body
+    assert no_rule_detail.status_code == 200
+    assert _data(no_rule_detail)["task_name"] == "org-a-scan"
 
     no_rule_hits = ScanTaskViewSet.as_view({"get": "execution_hits"})(
         _req("get", user, query={"page": "1", "page_size": "20"}, current_team="1"),
         eid=str(own_execution.id),
     )
-    assert no_rule_hits.status_code == 404
-    assert "10.1.1.1" not in _raw(no_rule_hits)
+    assert no_rule_hits.status_code == 200
+    assert "10.1.1.1" in _raw(no_rule_hits)

@@ -15,6 +15,9 @@ STAT_GROUP_MAX = 500
 # 单次指标查询最多 50 个实例。
 METRIC_INSTANCE_MAX = 50
 
+# 运营分析监控指标查询一次最多选择 5 个指标。
+METRIC_SELECTION_MAX = 5
+
 # 指标查询最多返回 20 条序列。
 METRIC_SERIES_MAX = 20
 

@@ -486,7 +486,7 @@ def test_email_content_optimizer_requests_html_output(mocker):
     filter_mock.return_value.select_related.return_value.first.return_value = llm_model
 
     llm_client = mocker.Mock()
-    llm_client.invoke.return_value = mocker.Mock(content="<p>优化后的邮件正文</p>")
+    llm_client.invoke.return_value = mocker.Mock(response_metadata={"finish_reason": "stop"}, content="<p>优化后的邮件正文</p>")
     mocker.patch(
         "apps.opspilot.utils.chat_flow_utils.nodes.action.action.LLMClientFactory.create_client",
         return_value=llm_client,
@@ -519,7 +519,7 @@ def test_email_content_optimizer_requests_english_for_en_locale(mocker):
     filter_mock.return_value.select_related.return_value.first.return_value = llm_model
 
     llm_client = mocker.Mock()
-    llm_client.invoke.return_value = mocker.Mock(content="<p>Optimized</p>")
+    llm_client.invoke.return_value = mocker.Mock(response_metadata={"finish_reason": "stop"}, content="<p>Optimized</p>")
     mocker.patch(
         "apps.opspilot.utils.chat_flow_utils.nodes.action.action.LLMClientFactory.create_client",
         return_value=llm_client,
@@ -541,11 +541,12 @@ def test_email_content_optimizer_requests_english_for_en_locale(mocker):
     assert "<p>" in result
 
 
-def test_email_content_optimizer_omits_temperature_for_kimi(mocker):
+@pytest.mark.parametrize("model_name", ["haro-1m", "k3-256k"])
+def test_email_content_optimizer_uses_model_default(mocker, model_name):
     llm_model = mocker.Mock()
     llm_model.openai_api_base = "https://api.moonshot.cn/v1"
     llm_model.openai_api_key = "key"
-    llm_model.model_name = "k3-256k"
+    llm_model.model_name = model_name
     llm_model.protocol_type = "openai"
     llm_model.vendor_id = None
     llm_model.vendor = None
@@ -553,7 +554,7 @@ def test_email_content_optimizer_omits_temperature_for_kimi(mocker):
     filter_mock.return_value.select_related.return_value.first.return_value = llm_model
 
     llm_client = mocker.Mock()
-    llm_client.invoke.return_value = mocker.Mock(content="<p>优化后的邮件正文</p>")
+    llm_client.invoke.return_value = mocker.Mock(response_metadata={"finish_reason": "stop"}, content="<p>优化后的邮件正文</p>")
     create_client = mocker.patch(
         "apps.opspilot.utils.chat_flow_utils.nodes.action.action.LLMClientFactory.create_client",
         return_value=llm_client,
@@ -585,7 +586,7 @@ def test_email_content_optimizer_resolves_agent_execute_timeout(mocker, monkeypa
     filter_mock.return_value.select_related.return_value.first.return_value = llm_model
 
     llm_client = mocker.Mock()
-    llm_client.invoke.return_value = mocker.Mock(content="<p>优化后的邮件正文</p>")
+    llm_client.invoke.return_value = mocker.Mock(response_metadata={"finish_reason": "stop"}, content="<p>优化后的邮件正文</p>")
     create_client_mock = mocker.patch(
         "apps.opspilot.utils.chat_flow_utils.nodes.action.action.LLMClientFactory.create_client",
         return_value=llm_client,

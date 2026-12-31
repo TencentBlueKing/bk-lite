@@ -67,27 +67,60 @@ export const buildDirectoryEditPayload = (
   };
 };
 
+export const hasInstanceOperate = (permissions?: string[] | null): boolean => {
+  if (!permissions) {
+    return false;
+  }
+  return permissions.includes('Operate');
+};
+
+export const VIEW_ONLY_CANVAS_MENU_KEYS = new Set(['export', 'addToCarousel']);
+
+export const isViewOnlyCanvasMenu = (item: {
+  type: DirectoryType;
+  is_build_in?: boolean;
+  permissions?: string[];
+}): boolean =>
+  isCanvasType(item.type) && !item.is_build_in && !hasInstanceOperate(item.permissions);
+
+export const filterViewOnlyCanvasMenuKeys = (
+  item: {
+    type: DirectoryType;
+    is_build_in?: boolean;
+    permissions?: string[];
+  },
+  keys: string[],
+): string[] => {
+  if (!isViewOnlyCanvasMenu(item)) {
+    return keys;
+  }
+  return keys.filter((key) => VIEW_ONLY_CANVAS_MENU_KEYS.has(key));
+};
+
 export const getSidebarCanvasMenuKeys = (
   item: {
     type: DirectoryType;
     is_build_in?: boolean;
+    permissions?: string[];
   },
   options?: { canEditCatalogue?: boolean },
 ): string[] => {
   if (!isCanvasType(item.type)) {
     return [];
   }
+  let keys: string[];
   if (item.is_build_in && isBuiltinCanvasGroupEditable(item)) {
     const resourceKeys = ['copy', 'export'];
-    if (options?.canEditCatalogue) {
-      return ['editGroup', ...resourceKeys];
-    }
-    return resourceKeys;
+    keys = options?.canEditCatalogue ? ['editGroup', ...resourceKeys] : resourceKeys;
+  } else if (item.is_build_in) {
+    keys = ['copy', 'export', 'edit', 'delete'];
+  } else {
+    keys = ['edit', 'delete', 'copy', 'export', 'importUpdate'];
   }
-  if (item.is_build_in) {
-    return ['copy', 'export', 'edit', 'delete'];
+  if (isViewOnlyCanvasMenu(item)) {
+    return filterViewOnlyCanvasMenuKeys(item, [...keys, 'addToCarousel']);
   }
-  return ['edit', 'delete', 'copy', 'export', 'importUpdate'];
+  return keys;
 };
 
 /** 编辑已有画布时只保留目录链内的组织，不把当前组织补回去。 */

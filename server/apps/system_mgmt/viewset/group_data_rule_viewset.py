@@ -280,7 +280,17 @@ class GroupDataRuleViewSet(LanguageViewSet):
 
         return response
 
-    def _catalog_for(self, app):
+    def _catalog_for_call(self, app, group_id=None):
+        try:
+            parameters = inspect.signature(self._catalog_for).parameters
+            accepts_group = "group_id" in parameters or any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
+        except (TypeError, ValueError):
+            accepts_group = True
+        if group_id not in (None, "") and accepts_group:
+            return self._catalog_for(app, group_id=group_id)
+        return self._catalog_for(app)
+
+    def _catalog_for(self, app, group_id=None):
         try:
             params = {"app": app}
             client = self.get_client(params)
@@ -289,7 +299,17 @@ class GroupDataRuleViewSet(LanguageViewSet):
             method = getattr(client, "get_module_list", None)
             if method is None:
                 raise ValidationError("resource catalog is unavailable")
-            data = method()
+            if app == "cmdb" and group_id not in (None, ""):
+                try:
+                    parameters = inspect.signature(method).parameters
+                    accepts_group = "group_id" in parameters or any(
+                        parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+                    )
+                except (TypeError, ValueError):
+                    accepts_group = True
+                data = method(group_id=group_id) if accepts_group else method()
+            else:
+                data = method()
         except ValidationError:
             raise
         except Exception as exc:
@@ -304,18 +324,30 @@ class GroupDataRuleViewSet(LanguageViewSet):
             raise ValidationError("resource catalog is unavailable")
         return data
 
-    def _rules_for_save(self, app, rules):
-        return fill_unadded_types(rules or {}, self._catalog_for(app))
+    def _rules_for_save(self, app, rules, group_id=None, stored=None):
+        catalog = self._catalog_for_call(app, group_id=group_id)
+        if app == "cmdb":
+            from apps.cmdb.services.collect_task_permission import prepare_cmdb_rules_for_save
+
+            return prepare_cmdb_rules_for_save(rules or {}, stored or {}, group_id, catalog)
+        return fill_unadded_types(rules or {}, catalog)
 
     def perform_create(self, serializer):
         app = serializer.validated_data.get("app", "")
-        rules = self._rules_for_save(app, serializer.validated_data.get("rules"))
+        group_id = serializer.validated_data.get("group_id")
+        rules = self._rules_for_save(app, serializer.validated_data.get("rules"), group_id=group_id)
         serializer.save(rules=rules)
 
     def perform_update(self, serializer):
         app = serializer.validated_data.get("app") or getattr(serializer.instance, "app", "")
+        group_id = serializer.validated_data.get("group_id") or getattr(serializer.instance, "group_id", None)
         if "rules" in serializer.validated_data:
-            rules = self._rules_for_save(app, serializer.validated_data.get("rules"))
+            rules = self._rules_for_save(
+                app,
+                serializer.validated_data.get("rules"),
+                group_id=group_id,
+                stored=getattr(serializer.instance, "rules", None),
+            )
             serializer.save(rules=rules)
             return
         serializer.save()
@@ -332,9 +364,18 @@ class GroupDataRuleViewSet(LanguageViewSet):
         name = request.data.get("name", "")
         try:
             catalog = None
+            copy_source = source
             if copy_allowed(source.app, source.group_id, app, org_id) and str(name or "").strip():
-                catalog = self._catalog_for(source.app)
-            created = copy_rule(source, app=app, org_id=org_id, name=name, catalog=catalog)
+                catalog = self._catalog_for_call(source.app, group_id=source.group_id)
+                if source.app == "cmdb":
+                    from copy import copy as copy_instance
+
+                    from apps.cmdb.services.collect_task_permission import prepare_cmdb_rules_for_save
+
+                    copy_source = copy_instance(source)
+                    copy_source.rules = prepare_cmdb_rules_for_save(source.rules, source.rules, source.group_id, catalog)
+                    catalog = None
+            created = copy_rule(copy_source, app=app, org_id=org_id, name=name, catalog=catalog)
         except ValidationError:
             return JsonResponse(
                 {
@@ -468,8 +509,23 @@ class GroupDataRuleViewSet(LanguageViewSet):
             return error_response
         try:
             locale = getattr(getattr(request, "user", None), "locale", None)
-            # 监控/日志等 NATS 目录接口不接受额外参数；只给已支持语言的 CMDB 目录传 locale。
-            return_data = _call_module_list(fun, locale) if app == "cmdb" else fun()
+            # 监控/日志等 NATS 目录接口不接受额外参数；CMDB 目录带语言和规则所属组织。
+            if app == "cmdb":
+                catalog_kwargs = {}
+                try:
+                    parameters = inspect.signature(fun).parameters
+                    accepts_var = any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
+                except (TypeError, ValueError):
+                    parameters = {}
+                    accepts_var = True
+                if locale and (accepts_var or "locale" in parameters):
+                    catalog_kwargs["locale"] = locale
+                group_id = params.get("group_id")
+                if group_id not in (None, "") and (accepts_var or "group_id" in parameters):
+                    catalog_kwargs["group_id"] = group_id
+                return_data = fun(**catalog_kwargs) if catalog_kwargs else fun()
+            else:
+                return_data = fun()
             if not isinstance(return_data, list):
                 raise TypeError("resource catalog is unavailable")
             if app != "cmdb":

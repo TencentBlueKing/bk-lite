@@ -1,13 +1,12 @@
 # 监控多指标条件策略产品决策记忆
 
 - 最近更新：2026-10-21
-- 当前规格：`specs/changes/monitor-policy-multi-metric/spec.md`
 
 ## 产品定位
 
 多指标条件是监控策略的第三种指标模式，表达「几个指标同时过线才算故障」。它与计算指标（公式）并列：
 公式把多个指标算成一个数再比一组阈值，多指标条件让每个指标各比各的阈值再取「且」。原生条件不写表达式。
-2026-10-21 起，多条件里的单条可以改成计算指标（`source: formula`），表达式只活在该条件内；组合、对齐和 `${ref_value}` 仍按本决策。见 `specs/changes/monitor-policy-condition-source/spec.md`。
+2026-10-21 起，多条件里的单条可以改成计算指标（`source: formula`），表达式只活在该条件内；组合、对齐和 `${ref_value}` 仍按本决策。见 [历史记录 monitor-policy-condition-source](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/monitor-policy-condition-source/spec.md)。
 
 ## 已确认范围
 
@@ -53,4 +52,4 @@
 ## 决策来源
 
 2026-10-20 产品讨论与竞品对照（腾讯云可观测、Azure Monitor、Datadog Composite、蓝鲸监控、Zabbix / Prometheus / Grafana），
-交互 Demo 经确认后产出规格 `specs/changes/monitor-policy-multi-metric/spec.md`。同日确认非锚点条件缺数据时活动告警保持不动。
+交互 Demo 经确认后产出规格 [历史记录 monitor-policy-multi-metric](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/monitor-policy-multi-metric/spec.md)。同日确认非锚点条件缺数据时活动告警保持不动。

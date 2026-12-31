@@ -109,147 +109,6 @@ class DashboardSubscriptionService:
             raise PermissionDenied(denied_message)
 
     @classmethod
-    def can_view_datasource(cls, request, datasource) -> bool:
-        """实例级 DataSource View 判断（布尔）；瞬时依赖失败视为 False。
-
-        创建期扫描请用 evaluate_datasource_for_create_scan，以区分
-        明确拒绝与依赖瞬时不可用（D3）。
-        """
-        outcome = cls.evaluate_datasource_for_create_scan(request, datasource)
-        return outcome == "allowed"
-
-    @classmethod
-    def _load_datasource_rules_for_create_scan(
-        cls,
-        user,
-        current_team_id: int,
-        *,
-        include_children: bool,
-    ) -> tuple[dict | None, bool]:
-        """返回 (rules, transient)。
-
-        不修改全局 get_permission_rules：在创建期边界自行处理 RPC 失败。
-        成功规则形如 {"team": [...], "instance": [...]}；
-        get_permission_rules 在 RPC 失败时返回 {}，亦视为瞬时。
-        """
-        from apps.core.utils.permission_cache import get_cached_permission_rules, set_cached_permission_rules
-        from apps.core.utils.permission_utils import set_rules_module_params
-
-        cached = get_cached_permission_rules(
-            username=user.username,
-            domain=getattr(user, "domain", None),
-            current_team=current_team_id,
-            app_name="operation_analysis",
-            permission_key="datasource",
-            include_children=include_children,
-        )
-        if cached is not None:
-            return cached, False
-
-        try:
-            app, child_module, client, module = set_rules_module_params(
-                "operation_analysis",
-                "datasource",
-            )
-            permission_data = client.get_user_rules_by_app(
-                current_team_id,
-                user.username,
-                app,
-                module,
-                child_module,
-                getattr(user, "domain", None),
-                include_children,
-            )
-        except Exception as exc:
-            logger.warning(
-                "创建期 DataSource 权限规则 RPC 瞬时失败: err=%s",
-                type(exc).__name__,
-            )
-            return None, True
-
-        if not isinstance(permission_data, dict) or ("team" not in permission_data and "instance" not in permission_data):
-            # 与 get_permission_rules 失败回落 {} 对齐：无结构视为依赖不可用
-            logger.warning("创建期 DataSource 权限规则不可用（空/无结构），允许保存")
-            return None, True
-
-        set_cached_permission_rules(
-            username=user.username,
-            domain=getattr(user, "domain", None),
-            current_team=current_team_id,
-            app_name="operation_analysis",
-            permission_key="datasource",
-            permission_data=permission_data,
-            include_children=include_children,
-        )
-        return permission_data, False
-
-    @classmethod
-    def evaluate_datasource_for_create_scan(
-        cls,
-        request,
-        datasource,
-    ) -> str:
-        """创建期 DS 扫描专用：'allowed' | 'denied' | 'transient'。"""
-        user = request.user
-        if getattr(user, "is_superuser", False):
-            return "allowed"
-
-        from apps.core.utils.user_group import normalize_user_group_ids
-        from apps.operation_analysis.services.import_export.authorization_service import ImportExportAuthorizationService
-
-        # 功能权限为本地判定，缺失即明确拒绝
-        if not ImportExportAuthorizationService.has_permission(request, "data_source-View"):
-            return "denied"
-
-        current_team = get_current_team(request)
-        try:
-            current_team_id = int(current_team)
-        except (TypeError, ValueError):
-            return "denied"
-
-        user_groups = normalize_user_group_ids(getattr(user, "group_list", []))
-        include_children = request.COOKIES.get("include_children", "0") == "1"
-        from apps.operation_analysis.common.datasource_visibility import is_builtin_globally_visible
-
-        org_value = getattr(datasource, "groups", None) or []
-        # 内置空名单全员可见；其它仍要求与用户组织有交集。
-        if not is_builtin_globally_visible(datasource) and not set(org_value).intersection(set(user_groups)):
-            return "denied"
-
-        rules, transient = cls._load_datasource_rules_for_create_scan(
-            user,
-            current_team_id,
-            include_children=include_children,
-        )
-        if transient:
-            return "transient"
-
-        from apps.core.utils.permission_utils import grant_team_ids
-
-        allowed_teams = set(grant_team_ids(rules.get("team") or [], "View"))
-        if current_team_id in allowed_teams:
-            return "allowed"
-
-        if include_children and allowed_teams & set(user_groups):
-            return "allowed"
-
-        instance_list = []
-        for item in rules.get("instance") or []:
-            if not isinstance(item, dict):
-                continue
-            perms = item.get("permission") or []
-            if "View" not in perms:
-                continue
-            try:
-                instance_list.append(int(item["id"]))
-            except (TypeError, ValueError, KeyError):
-                continue
-
-        if datasource.id in instance_list:
-            return "allowed"
-        return "denied"
-
-    @classmethod
     def scan_resource_datasources(
         cls,
         request,
@@ -257,9 +116,9 @@ class DashboardSubscriptionService:
         resource_type: str,
         resource,
     ) -> None:
-        """创建期 DS 权限扫描（D3 / A5）。
+        """创建/恢复订阅时复核画布引用的数据源仍存在。
 
-        明确无权限/不存在 → 拒绝；瞬时网络/DB/权限规则 RPC 错误 → 允许保存并记 warning。
+        不叠加数据源数据权限规则。瞬时网络/DB 错误允许保存并记 warning。
         不发起真实业务查询。复用 Adapter widget→datasource 解析。
         """
         from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
@@ -288,34 +147,6 @@ class DashboardSubscriptionService:
             raise ValidationError(
                 {"resource_id": oa_message("messages.referenced_datasource_missing", "画布引用的数据源不存在: {ids}", ids=", ".join(map(str, missing)))}
             )
-
-        for ds_id in sorted(found):
-            try:
-                outcome = cls.evaluate_datasource_for_create_scan(request, found[ds_id])
-            except (
-                OperationalError,
-                DatabaseError,
-                ConnectionError,
-                TimeoutError,
-            ) as exc:
-                logger.warning(
-                    "创建期 DataSource 权限检查瞬时失败，允许保存: " "resource_type=%s resource_id=%s err=%s",
-                    resource_type,
-                    resource_id,
-                    type(exc).__name__,
-                )
-                return
-
-            if outcome == "transient":
-                logger.warning(
-                    "创建期 DataSource 权限依赖不可用，允许保存: " "resource_type=%s resource_id=%s datasource_id=%s",
-                    resource_type,
-                    resource_id,
-                    ds_id,
-                )
-                return
-            if outcome == "denied":
-                raise PermissionDenied(oa_message("messages.referenced_datasource_denied", "无权查看画布引用的数据源: {datasource_id}", datasource_id=ds_id))
 
     @classmethod
     def scan_dashboard_datasources(cls, request, dashboard: Dashboard) -> None:
@@ -585,7 +416,7 @@ class DashboardSubscriptionService:
         pausing = subscription.status == DashboardReportSubscription.Status.ACTIVE and new_status == DashboardReportSubscription.Status.PAUSED
         resuming = subscription.status == DashboardReportSubscription.Status.PAUSED and new_status == DashboardReportSubscription.Status.ACTIVE
 
-        # 重新启用 active 时重跑 DS 扫描；改名/筛选等不强制扫描
+        # 恢复订阅时复核引用数据源仍存在；不叠加数据源数据权限规则。
         if resuming:
             adapter = get_canvas_report_adapter(resource_type)
             resource = adapter.load_resource(resource_id)

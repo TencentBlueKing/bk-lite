@@ -24,7 +24,13 @@ from apps.patch_mgmt.services.manual_windows_patch_write import (
     update_manual_windows_patch,
 )
 from apps.patch_mgmt.services.target_access import GlobalSharedResourceMixin
-from apps.patch_mgmt.services.windows_package import WindowsPackageError, replace_failed_windows_package, store_windows_package
+from apps.patch_mgmt.services.windows_package import (
+    WindowsPackageError,
+    attach_missing_windows_package,
+    patch_has_package_file,
+    replace_failed_windows_package,
+    store_windows_package,
+)
 from apps.patch_mgmt.services.windows_versions import windows_version_options
 from apps.patch_mgmt.utils.i18n import patch_message, render_business_error
 from apps.patch_mgmt.utils.operation_log import log_patch_created, log_patch_deleted, log_patch_updated
@@ -129,6 +135,9 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
             return self._write_manual_windows_patch(request, creating=False)
 
         response = super().update(request, *args, **kwargs)
+        from apps.patch_mgmt.services.requirement_decision import invalidate_decisions_for_patch
+
+        invalidate_decisions_for_patch(self.get_object().id)
         log_patch_updated(request, request.data.get("title", ""))
         return response
 
@@ -230,7 +239,10 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
     @action(detail=True, methods=["post"], parser_classes=[MultiPartParser])
     @HasPermission("patch-Edit")
     def upload_package(self, request, pk=None):
-        return self._write_package(request, store_windows_package)
+        patch = self.get_object()
+        has_package_file = patch_has_package_file(patch)
+        save = store_windows_package if has_package_file or patch.pkg_status == PackageStatus.DOWNLOADING else attach_missing_windows_package
+        return self._write_package(request, save)
 
     @action(detail=True, methods=["post"], parser_classes=[MultiPartParser])
     @HasPermission("patch-Edit")

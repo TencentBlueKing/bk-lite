@@ -16,7 +16,7 @@ urlpatterns = [
     # 编排系统探针：liveness / readiness，豁免认证，见 apps/base/health.py
     path("healthz", healthz, name="healthz"),
     path("readyz", readyz, name="readyz"),
-    # OpenAPI 统一网关（specs/changes/openapi-unified-gateway）：
+    # OpenAPI 统一网关：
     # 顶层静态挂载以获得干净的 /openapi/v1/ 前缀，不走下方 api/v1/<app>/ 动态循环
     path("openapi/v1/", include("apps.core.openapi.urls")),
 ]

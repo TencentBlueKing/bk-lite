@@ -5,6 +5,7 @@ import { ToolbarProps } from '@/app/ops-analysis/types/topology';
 import TimeSelector from '@/components/time-selector';
 import Icon from '@/components/icon';
 import PermissionWrapper from '@/components/permission';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 import {
   ZoomInOutlined,
   ZoomOutOutlined,
@@ -48,6 +49,7 @@ const TopologyToolbar: React.FC<ToolbarProps> = ({
   editExtra,
 }) => {
   const { t } = useTranslation();
+  const canOperate = hasInstanceOperate(selectedTopology?.permissions);
   const iconButtonClassName =
     'rounded-full! h-8 w-8 min-w-8 flex items-center justify-center';
   const iconClassName = 'text-[16px]';
@@ -195,7 +197,7 @@ const TopologyToolbar: React.FC<ToolbarProps> = ({
       {!shareMode && (
         <div>
           <PermissionWrapper requiredPermissions={['EditChart']}>
-            {isEditMode ? (
+            {canOperate ? (isEditMode ? (
               <div className="ml-2 flex items-center gap-2">
                 {editExtra}
                 {onCancel && (
@@ -217,7 +219,7 @@ const TopologyToolbar: React.FC<ToolbarProps> = ({
                   className="rounded-full!"
                 />
               </Tooltip>
-            )}
+            )) : null}
           </PermissionWrapper>
         </div>
       )}

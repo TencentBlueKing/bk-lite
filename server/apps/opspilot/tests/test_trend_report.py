@@ -63,6 +63,23 @@ def test_assistant_retains_details_in_the_run_not_model_context():
         report_content(cfg, "其他组织", "docx")
 
 
+@pytest.mark.parametrize("points, analyzed", [([{"timestamp": 1, "value": "20"}, {"timestamp": 86401, "value": "20"}], 1), ([], 0)])
+def test_empty_risk_examples_distinguish_coverage_from_missing_data(points, analyzed):
+    items = [{"instance_id": "node-a", "series": [{"labels": {}, "points": points}]}]
+    body = {"result": True, "data": {"count": 1, "page": 1, "page_size": 100, "items": items, "skipped_instance_ids": []}}
+    with (
+        patch(f"{_HTTP}.load_builtin_bearer", return_value="test"),
+        patch(f"{_HTTP}.send_gateway_request", return_value=(200, json.dumps(body))),
+    ):
+        result = invoke_openapi_http("GET", _PATH, _REQUEST, None, _config())
+    summary = result["data"]["body"]["data"]["data"]
+    assert summary["rows"] == [] and summary["hit_count"] == 0
+    assert summary["analyzed_count"] == analyzed and summary["missing_count"] == 1 - analyzed
+    assert f"已分析 {analyzed}/1 个实例" in summary["note"]
+    assert f"缺少有效样本 {1 - analyzed} 个" in summary["note"]
+    assert "风险序列 0 条" in summary["note"]
+
+
 def test_same_window_does_not_issue_more_queries_to_page_by_threshold():
     cfg = _config()
     with patch(f"{_HTTP}.load_builtin_bearer", return_value="test"), patch(f"{_HTTP}.send_gateway_request", return_value=_envelope()) as send:
@@ -142,6 +159,126 @@ def test_explicit_history_window_keeps_raw_gateway_response():
         result = invoke_openapi_http("GET", _PATH, params, None, cfg)
         assert parse_qs(urlsplit(send.call_args.args[1]).query) == {key: [str(v)] for key, v in params.items()}
     assert result["data"]["body"] == json.loads(_envelope()[1])
+
+
+def test_two_report_windows_for_same_metric_keep_both_samples_before_trend_analysis():
+    cfg = _config("请比较两个窗口的磁盘使用率，导出一份可下载的 CSV 文件。")
+    common = {"monitor_obj_id": 1, "metric": "disk_used_percent", "instance_ids": ["node-a"]}
+    windows = [{**common, "start": f"2026-01-01T{hour}:00:00Z", "end": f"2026-01-01T{hour}:01:00Z", "step": "60"} for hour in ("01", "02")]
+    pages = []
+    for start, value in [(1767229200, "24"), (1767232800, "61")]:
+        points = [{"timestamp": start, "value": value}, {"timestamp": start + 60, "value": "30"}]
+        items = [{"instance_id": "node-a", "series": [{"labels": {}, "points": points}]}]
+        pages.append({"result": True, "data": {"count": 1, "page": 1, "page_size": 20, "items": items, "skipped_instance_ids": []}})
+    replies = [(200, json.dumps(page)) for page in pages]
+    trend_page = {"result": True, "data": {**pages[-1]["data"], "page_size": 100}}
+    with (
+        patch(f"{_HTTP}.load_builtin_bearer", return_value="test"),
+        patch(f"{_HTTP}.send_gateway_request", side_effect=[*replies, (200, json.dumps(trend_page))]) as send,
+    ):
+        results = [invoke_openapi_http("GET", _PATH, params, None, cfg) for params in windows]
+        assert send.call_count == 2
+        for params, call, result, page in zip(windows, send.call_args_list, results, pages, strict=True):
+            query = parse_qs(urlsplit(call.args[1]).query)
+            assert query["instance_ids"] == ["node-a"]
+            assert all(query[field] == [params[field]] for field in ("start", "end", "step"))
+            assert result["data"]["body"] == page
+        assert report_coverage(cfg)["authorized_ids"] == ["node-a"]
+        assert report_content(cfg, "逐点比较", "csv") == "逐点比较"
+        trend = invoke_openapi_http("GET", _PATH, {**common, "threshold": 90}, None, cfg)
+        assert trend["success"] and send.call_count == 3
+        duplicate = invoke_openapi_http("GET", _PATH, {**common, "threshold": 90}, None, cfg)
+        assert not duplicate["success"] and "本轮已取得" in duplicate["error"] and send.call_count == 3
+
+
+@pytest.mark.parametrize("pagination", [{}, {"page": 2, "page_size": 1}])
+def test_explicit_report_window_preserves_samples_and_access_scope(pagination):
+    cfg = _config("请按指定监控窗口导出一份可下载的 Word 报告")
+    params = {"monitor_obj_id": 1, "metric": "cpu", "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:10:00Z", "step": "1m", **pagination}
+    page = {"count": 2 if pagination else 1, "page": 1, "page_size": 20, "skipped_instance_ids": [], **pagination}
+    page["items"] = [{"instance_id": "node-b", "series": [{"points": [{"timestamp": 1767225600, "value": "26"}]}]}]
+    body = {"result": True, "data": page}
+    with (
+        patch(f"{_HTTP}.load_builtin_bearer", return_value="test"),
+        patch(f"{_HTTP}.send_gateway_request", return_value=(200, json.dumps(body))) as send,
+    ):
+        result = invoke_openapi_http("GET", _PATH, params, None, cfg)
+        assert send.call_count == 1
+        assert parse_qs(urlsplit(send.call_args.args[1]).query) == {key: [str(value)] for key, value in params.items()}
+        assert result["data"]["body"] == body
+        assert report_content(cfg, "原始采样", "docx") == "原始采样"
+        assert not cfg["configurable"]["trend_report_store"].entries
+        scope = report_coverage(cfg)
+        assert scope["monitor_obj_id"] == 1 and scope["authorized_ids"] == ["node-b"] and scope["instance_count"] == 1
+        assert not scope["partial"]
+        cfg["configurable"]["caller_identity"]["team_id"] = 8
+        with pytest.raises(ValueError, match="当前身份"):
+            report_coverage(cfg)
+
+
+def test_explicit_report_window_keeps_raw_and_trend_scopes_separate():
+    cfg = _config()
+    params = {"monitor_obj_id": 2, "metric": "cpu", "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:10:00Z", "step": "1m"}
+    page = {"items": [{"instance_id": "node-c", "series": []}], "skipped_instance_ids": ["unknown"], "count": 1, "page": 1, "page_size": 20}
+    response = 200, json.dumps({"result": True, "data": page})
+    samples = [{"instance_id": "node-0", "series": [{"points": [{"timestamp": 1767225600, "value": "42"}]}]}]
+    raw = {"result": True, "data": {**page, "items": samples, "skipped_instance_ids": []}}
+    with (
+        patch(f"{_HTTP}.load_builtin_bearer", return_value="test"),
+        patch(f"{_HTTP}.send_gateway_request", side_effect=[response, _envelope(), (200, json.dumps(raw))]) as send,
+    ):
+        assert invoke_openapi_http("GET", _PATH, params, None, cfg)["success"]
+        assert invoke_openapi_http("GET", _PATH, _REQUEST, None, cfg)["success"]
+        window = {**params, "monitor_obj_id": 1, "metric": "disk_used_percent"}
+        result = invoke_openapi_http("GET", _PATH, window, None, cfg)
+        assert result["success"] and result["data"]["body"] == raw
+        assert parse_qs(urlsplit(send.call_args.args[1]).query) == {key: [str(value)] for key, value in window.items()}
+        repeated = invoke_openapi_http("GET", _PATH, _REQUEST, None, cfg)
+        assert not repeated["success"] and "本轮已取得" in repeated["error"] and send.call_count == 3
+    coverage = report_coverage(cfg)
+    trend = report_coverage(cfg, trends_only=True)
+    assert coverage["partial"] and trend in coverage["scopes"] and len(trend["authorized_ids"]) == 66
+    scopes = {scope["monitor_obj_id"]: scope for scope in coverage["scopes"] if scope != trend}
+    assert scopes[2]["partial"] and scopes[2]["authorized_ids"] == ["node-c"]
+    assert not scopes[1]["partial"] and scopes[1]["authorized_ids"] == ["node-0"]
+    assert report_content(cfg, "报告", "docx").count("指标趋势核对表") == 1
+
+
+def test_explicit_report_window_preserves_gateway_error():
+    cfg = _config()
+    params = {"monitor_obj_id": 1, "metric": "cpu", "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:10:00Z", "step": "1m"}
+    body = {"result": False, "message": "无权读取实例"}
+    with (
+        patch(f"{_HTTP}.load_builtin_bearer", return_value="test"),
+        patch(f"{_HTTP}.send_gateway_request", return_value=(403, json.dumps(body))) as send,
+    ):
+        result = invoke_openapi_http("GET", _PATH, params, None, cfg)
+    assert send.call_count == 1
+    assert result["data"] == {"status": 403, "body": body}
+    assert report_coverage(cfg) is None
+
+
+@pytest.mark.asyncio
+async def test_explicit_report_window_partial_history_does_not_require_trend_statistics():
+    from unittest.mock import AsyncMock
+
+    from apps.opspilot.metis.llm.tools.attachment import generate_attachment_file
+    from apps.opspilot.metis.llm.tools.rpc_identity import resolve_rpc_user_info
+    from apps.opspilot.services.pi_tools import ToolSession
+
+    cfg = _config()
+    store = cfg["configurable"]["trend_report_store"]
+    params = {"monitor_obj_id": 2, "metric": "cpu"}
+    request = SimpleNamespace(system_message_prompt="", user_message=_QUESTION, extra_config=cfg["configurable"], user_id="alice")
+    session = ToolSession(request, AsyncMock())
+    caller = resolve_rpc_user_info(session.config, "OpenAPI")
+    store.remember_history(caller, params, {"items": [{"instance_id": "node-c", "series": []}]})
+    call = {"name": "generate_attachment_file", "args": {"filename": "cpu.docx", "content": "该时段没有采样。"}, "id": "file"}
+    tool = SimpleNamespace(func=generate_attachment_file.func, ainvoke=AsyncMock(return_value="published"))
+    assert await session._invoke(SimpleNamespace(tool_call=call, tool=tool)) == "published"
+    session.published_files[1] = "cpu.docx"
+    assert session.finalize_answer("该时段没有采样。") == "该时段没有采样。"
+    assert report_coverage(session.config)["authorized_ids"] == ["node-c"]
 
 
 def test_generated_docx_contains_every_risk_and_missing_instance_in_separate_tables():
@@ -319,3 +456,15 @@ def test_invalid_lookback_rejected_before_reading_history():
     with patch(f"{_HTTP}.load_builtin_bearer", return_value="test"), patch(f"{_HTTP}.send_gateway_request") as send:
         result = invoke_openapi_http("GET", _PATH, {**_REQUEST, "lookback_days": 31}, None, cfg)
         assert not result["success"] and not send.called
+
+
+def test_paged_content_keeps_authorized_trend_details_after_analysis():
+    cfg = _config()
+    pages = ["运维分析", "复查建议"]
+    assert report_content(cfg, pages, "pdf") == pages
+    with patch(f"{_HTTP}.load_builtin_bearer", return_value="test"), patch(f"{_HTTP}.send_gateway_request", return_value=_envelope()):
+        invoke_openapi_http("GET", _PATH, _REQUEST, None, cfg)
+    first, second, details = report_content(cfg, pages, "pdf")
+    assert [first, second] == pages
+    assert details.count("/data-") == 260
+    assert "missing-host" in details and "部分完成" in details

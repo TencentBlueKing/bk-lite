@@ -135,6 +135,46 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             return None, WebUtils.response_error(f"抱歉！您没有{label}模型的权限", status_code=status.HTTP_403_FORBIDDEN)
         return model_info, None
 
+    def _list_permission_map(self, request):
+        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request, model_id="", permission_type=PERMISSION_MODEL)
+        current_team = get_current_team_from_request(request)
+        default_group_id = self.default_group_id
+        default_group_permission = {"permission_instances_map": {}, "inst_names": []}
+        if default_group_id != current_team:
+            default_group_permission["__default_model"] = [VIEW]
+        default_group_id_permission = permissions_map.pop(default_group_id, default_group_permission)
+        permissions_map[default_group_id] = default_group_id_permission
+        return permissions_map, default_group_id, default_group_id_permission, current_team
+
+    def _viewable_models(self, request):
+        permissions_map, _, _, _ = self._list_permission_map(request)
+        return ModelManage.search_model(
+            language=getattr(request.user, "locale", None) or "zh-Hans",
+            permissions_map=permissions_map,
+        )
+
+    def _viewable_model_ids(self, request):
+        return [model["model_id"] for model in self._viewable_models(request)]
+
+    def _import_model_ids(self, raw):
+        from io import BytesIO
+
+        import pandas as pd
+
+        sheets = pd.read_excel(BytesIO(raw), sheet_name=None, header=1)
+        models = sheets.get("models")
+        if models is None:
+            return []
+        if hasattr(models, "fillna"):
+            models = models.fillna("")
+        rows = models.to_dict(orient="records") if hasattr(models, "to_dict") else []
+        model_ids = []
+        for row in rows:
+            model_id = str(row.get("model_id") or row.get("模型ID") or "").strip()
+            if model_id and model_id not in model_ids:
+                model_ids.append(model_id)
+        return model_ids
+
     @HasPermission("model_management-View")
     @action(detail=False, methods=["get"], url_path="get_model_info/(?P<model_id>.+?)")
     def get_model_info(self, request, model_id: str):
@@ -165,17 +205,9 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
 
     @HasPermission("model_management-View")
     def list(self, request):
-        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request, model_id="", permission_type=PERMISSION_MODEL)
-        current_team = get_current_team_from_request(request)
+        permissions_map, default_group_id, default_group_id_permission, current_team = self._list_permission_map(request)
         # 默认的组织模型 全部人都可以查看
         # TODO 默认组织的权限，默认组织应该全部都有VIEW权限，但是操作权限就需要看组织了，组织全选或者配置了组织权限的，就再补充操作权限
-        default_group_id = self.default_group_id
-        default_group_permission = {"permission_instances_map": {}, "inst_names": []}
-        if default_group_id != current_team:
-            default_group_permission["__default_model"] = [VIEW]
-
-        default_group_id_permission = permissions_map.pop(default_group_id, default_group_permission)
-        permissions_map[default_group_id] = default_group_id_permission
 
         raw_include = request.query_params.get("include_hidden", "").lower()
         include_hidden = raw_include in ("1", "true", "yes") and bool(getattr(request.user, "is_superuser", False))
@@ -591,13 +623,22 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         if not BusinessModelVisibility.is_visible(ModelManage.search_model_info(model_id)):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
         if request.method == "GET":
+            _, error = self._readable_model(request, model_id)
+            if error is not None:
+                return error
             return self._model_unique_rule_list(request, model_id)
+        _, error = self._writable_model(request, model_id)
+        if error is not None:
+            return error
         return self._model_unique_rule_create(request, model_id)
 
     @action(detail=False, methods=["put", "delete"], url_path="(?P<model_id>.+?)/unique_rules/(?P<rule_id>.+?)")
     def model_unique_rule_detail(self, request, model_id: str, rule_id: str):
         if not BusinessModelVisibility.is_visible(ModelManage.search_model_info(model_id)):
             return WebUtils.response_error("模型不存在", status_code=status.HTTP_404_NOT_FOUND)
+        _, error = self._writable_model(request, model_id)
+        if error is not None:
+            return error
         if request.method == "PUT":
             return self._model_unique_rule_update(request, model_id, rule_id)
         return self._model_unique_rule_delete(request, model_id, rule_id)
@@ -694,9 +735,27 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     def export_model_config(self, request):
         from django.http import HttpResponse
 
-        model_ids = request.data.get("model_ids") or []
+        requested_ids = request.data.get("model_ids") or []
+        if requested_ids:
+            for model_id in requested_ids:
+                _, error = self._readable_model(request, model_id)
+                if error is not None:
+                    return error
+            model_ids = requested_ids
+        else:
+            model_ids = self._viewable_model_ids(request)
 
-        file_stream = ModelManage.export_model_config(language=request.user.locale, model_ids=model_ids)
+        if model_ids:
+            file_stream = ModelManage.export_model_config(language=request.user.locale, model_ids=model_ids)
+        else:
+            from io import BytesIO
+
+            from openpyxl import Workbook
+
+            workbook = Workbook()
+            file_stream = BytesIO()
+            workbook.save(file_stream)
+            file_stream.seek(0)
 
         response = HttpResponse(
             file_stream.read(),
@@ -714,6 +773,22 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
 
         if not file.name.endswith((".xlsx", ".xls")):
             return WebUtils.response_error(error_message="请上传Excel格式文件(.xlsx或.xls)")
+
+        raw = file.read()
+        if hasattr(file, "seek"):
+            file.seek(0)
+        try:
+            import_model_ids = self._import_model_ids(raw)
+        except Exception:
+            return WebUtils.response_error(error_message="请上传Excel格式文件(.xlsx或.xls)")
+
+        for model_id in import_model_ids:
+            model_info = ModelManage.search_model_info(model_id)
+            if not model_info or not BusinessModelVisibility.is_visible(model_info):
+                continue
+            _, error = self._writable_model(request, model_id)
+            if error is not None:
+                return error
 
         ModelManage.import_model_config(file)
         return WebUtils.response_success(response_data="", message="模型配置导入成功")
@@ -742,11 +817,20 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @action(detail=False, methods=["get", "post"], url_path="(?P<model_id>.+?)/duplicate_rules")
     def model_duplicate_rules(self, request, model_id: str):
         if request.method == "GET":
+            _, error = self._readable_model(request, model_id)
+            if error is not None:
+                return error
             return self._model_duplicate_rule_list(request, model_id)
+        _, error = self._writable_model(request, model_id)
+        if error is not None:
+            return error
         return self._model_duplicate_rule_create(request, model_id)
 
     @action(detail=False, methods=["put", "delete"], url_path="(?P<model_id>.+?)/duplicate_rules/(?P<rule_id>.+?)")
     def model_duplicate_rule_detail(self, request, model_id: str, rule_id: str):
+        _, error = self._writable_model(request, model_id)
+        if error is not None:
+            return error
         if request.method == "PUT":
             return self._model_duplicate_rule_update(request, model_id, rule_id)
         return self._model_duplicate_rule_delete(request, model_id, rule_id)
@@ -774,6 +858,9 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @HasPermission("model_management-Edit Model")
     @action(detail=False, methods=["put"], url_path="(?P<model_id>.+?)/association_required")
     def model_association_required(self, request, model_id: str):
+        _, error = self._writable_model(request, model_id)
+        if error is not None:
+            return error
         result = _duplicate_rules().set_association_required(
             model_id,
             request.data.get("model_asst_id") or "",
@@ -785,6 +872,9 @@ class ModelViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @HasPermission("model_management-View")
     @action(detail=False, methods=["get"], url_path="(?P<model_id>.+?)/island_counts")
     def model_island_counts(self, request, model_id: str):
+        _, error = self._readable_model(request, model_id)
+        if error is not None:
+            return error
         return WebUtils.response_success(_duplicate_rules().island_counts(model_id))
 
 

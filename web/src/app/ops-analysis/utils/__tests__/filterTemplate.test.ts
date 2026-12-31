@@ -1,12 +1,15 @@
 import dayjs from 'dayjs';
 import { describe, expect, it } from 'vitest';
 
+import { buildWidgetRequestParams } from '@/app/ops-analysis/utils/widgetDataTransform';
+
 import type {
   FilterValue,
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
 import {
   areFilterTemplateLabelsSettled,
+  describeAppliedTimeFilters,
   filterTemplateAsyncDependencies,
   listFilterTemplateVariables,
   listUnmatchedFilterTokens,
@@ -38,6 +41,23 @@ const resolve = (
   appliedValues: Record<string, FilterValue> = {},
   displayLabels: Partial<FilterTemplateLabels> = {},
 ) => resolveFilterTemplate(text, definitions, appliedValues, labels(displayLabels));
+
+it('按查询生效值说明统一时间，不回退到默认值或停用的时间筛选', () => {
+  const window = filter({ id: 'time__timeRange', key: 'time', name: '统计周期', type: 'timeRange', defaultValue: { selectValue: 43200 } });
+  const calendar = filter({ id: 'day', key: '报表日期', type: 'dateRange' });
+  const display = labels({ timeRangeLabels: { 360: '近 6 小时' }, dateRangeLabels: { yesterday: '昨天' } });
+  const values = { [window.id]: { selectValue: 360 }, day: { rangeType: 'yesterday' } } as const;
+  expect(buildWidgetRequestParams({
+    config: { dataSourceParams: [{ name: 'time', type: 'timeRange', value: 15, filterType: 'filter' }] },
+    unifiedFilterValues: values,
+    filterBindings: { [window.id]: true },
+    filterDefinitions: [window, calendar],
+  })).toEqual({ time: { selectValue: 360 } });
+  expect(describeAppliedTimeFilters([window, calendar], values, display))
+    .toEqual(['统计周期 · 近 6 小时', '报表日期 · 昨天']);
+  expect(describeAppliedTimeFilters([window, { ...calendar, enabled: false }], { ...values, [window.id]: null }, display))
+    .toEqual([]);
+});
 
 describe('统一筛选标题模板', () => {
   const biz = filter({

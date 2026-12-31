@@ -444,6 +444,12 @@ def _evaluate_windows(
         "installed_kbs": sorted(installed),
         "applicable_missing_kbs": sorted(missing),
         "not_applicable_kbs": sorted(not_applicable),
+        "host_product": facts.windows_host.product_name,
+        "host_version": facts.windows_host.version,
+        "host_build": facts.windows_host.build_number,
+        "host_architecture": facts.windows_host.architecture,
+        "patch_products": [str(value).strip() for value in requirement.products if str(value).strip()],
+        "patch_architectures": [str(value).strip() for value in requirement.architectures if str(value).strip()],
     }
     if windows.error:
         return _result(
@@ -502,10 +508,6 @@ def _evaluate_windows(
             requirement.requirement_id,
             scope_status,
             scope_reason,
-            host_product=facts.windows_host.product_name,
-            host_version=facts.windows_host.version,
-            host_build=facts.windows_host.build_number,
-            host_architecture=facts.windows_host.architecture,
             **evidence,
         )
     if required_kb in not_applicable:

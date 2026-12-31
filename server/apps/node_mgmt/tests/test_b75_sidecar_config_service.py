@@ -180,7 +180,7 @@ def test_read_config_windows_reads_install_path(windows_node):
         SidecarConfigService._read_config(windows_node)
     command = executor.execute_local.call_args.args[0]
     kwargs = executor.execute_local.call_args.kwargs
-    assert command == f"Get-Content -Path '{WINDOWS_SIDECAR_PATH}' -Raw"
+    assert command == f"Get-Content -Path '{WINDOWS_SIDECAR_PATH}' -Raw -Encoding UTF8"
     assert kwargs["shell"] == "powershell"
 
 
@@ -238,8 +238,11 @@ def test_write_config_windows_targets_install_path(windows_node):
         SidecarConfigService._write_config(windows_node, {"node_name": "x"})
     command = executor.execute_local.call_args.args[0]
     kwargs = executor.execute_local.call_args.kwargs
-    assert f"Set-Content -Path '{WINDOWS_SIDECAR_PATH}'" in command
+    assert f"[System.IO.File]::WriteAllBytes('{WINDOWS_SIDECAR_PATH}'" in command
+    assert "Set-Content" not in command
     assert kwargs["shell"] == "powershell"
+    written_config = _load_windows_write_command_yaml(command)
+    assert written_config == {"node_name": "x"}
 
 
 @pytest.mark.django_db
@@ -267,6 +270,34 @@ def test_write_config_linux_does_not_embed_yaml_in_shell(linux_node):
 def _load_linux_write_command_yaml(command):
     encoded_content = shlex.split(command)[2]
     return yaml.safe_load(base64.b64decode(encoded_content).decode("utf-8"))
+
+
+def _load_windows_write_command_yaml(command):
+    marker = "[Convert]::FromBase64String('"
+    start = command.index(marker) + len(marker)
+    end = command.index("')", start)
+    encoded_content = command[start:end]
+    raw = base64.b64decode(encoded_content)
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    return yaml.safe_load(raw.decode("utf-8"))
+
+
+@pytest.mark.django_db
+def test_write_config_windows_does_not_embed_yaml_in_shell(windows_node):
+    executor = MagicMock()
+    executor.execute_local.return_value = {"success": True}
+    injected_name = "测试节点01'; Write-Output pwned; '"
+
+    with patch("apps.node_mgmt.services.sidecar_config.Executor", return_value=executor):
+        SidecarConfigService._write_config(windows_node, {"node_name": injected_name})
+
+    command = executor.execute_local.call_args.args[0]
+    kwargs = executor.execute_local.call_args.kwargs
+    assert kwargs["shell"] == "powershell"
+    assert injected_name not in command
+    assert "Write-Output pwned" not in command
+    assert "Set-Content" not in command
+    assert _load_windows_write_command_yaml(command) == {"node_name": injected_name}
 
 
 @pytest.mark.django_db
@@ -355,10 +386,9 @@ def test_sync_node_properties_updates_name_and_orgs_windows(windows_node):
             windows_node, name="newname", organizations=["5", "6"]
         )
     write_command = executor.execute_local.call_args_list[1].args[0]
-    assert f"Set-Content -Path '{WINDOWS_SIDECAR_PATH}'" in write_command
-    assert "node_name: newname" in write_command
-    assert "group:5" in write_command
-    assert "group:6" in write_command
+    written_config = _load_windows_write_command_yaml(write_command)
+    assert written_config["node_name"] == "newname"
+    assert written_config["tags"] == ["keepme", "group:5", "group:6"]
 
 
 @pytest.mark.django_db

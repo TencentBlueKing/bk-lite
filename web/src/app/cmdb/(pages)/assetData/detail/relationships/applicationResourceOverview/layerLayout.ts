@@ -1,5 +1,6 @@
 import {
   LAYER_KEYS,
+  getVisibleLayerKeys,
   type LayerKey,
 } from '@/components/network-topology/applicationResourceLayer';
 import { peerLaneExtra } from '@/components/network-topology/applicationTopologyPeerLane';
@@ -52,6 +53,7 @@ export function packLayeredNodes(params: {
   layers: Record<LayerKey, Array<{ id: string }>>;
   laneWidth: number;
   peerLaneCounts?: Partial<Record<LayerKey, number[]>>;
+  depth?: number;
 }): { positions: PackedNodePosition[]; bands: LayerBand[] } {
   const columns = columnsForLaneWidth(params.laneWidth);
   const gridWidth = Math.max(0, columns - 1) * COL_STRIDE;
@@ -60,7 +62,14 @@ export function packLayeredNodes(params: {
   let yCursor = START_Y;
   const rowGap = ROW_STRIDE - LAYOUT_NODE.height;
 
-  for (const key of LAYER_KEYS) {
+  const visibleKeys = getVisibleLayerKeys(
+    Object.fromEntries(
+      LAYER_KEYS.map((key) => [key, (params.layers[key] || []).length]),
+    ) as Record<LayerKey, number>,
+    params.depth,
+  );
+
+  for (const key of visibleKeys) {
     const nodes = params.layers[key] || [];
     const centeredRoot = key === 'root' && nodes.length <= 1;
     const layerColumns = centeredRoot ? 1 : columns;

@@ -91,7 +91,7 @@
 # Shared device_psu_state is 1=healthy, >1=fault. PSU B notInstalled(3) is not a fault.
 [[processors.enum]]
     [processors.enum.tagpass]
-        brand = ["lantronix"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "psu_a_status"
         dest = "psu_a_status"
@@ -122,4 +122,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["lantronix"]
+        instance_id = ["{{ instance_id }}"]

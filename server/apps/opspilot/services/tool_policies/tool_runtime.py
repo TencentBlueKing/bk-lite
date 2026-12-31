@@ -9,7 +9,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from apps.opspilot.metis.llm.common.job_target_choice import selected_job_targets
-from apps.opspilot.metis.llm.common.tool_failure import POLICY_RESULT_MARKER, is_tool_result_failure
+from apps.opspilot.metis.llm.common.tool_failure import POLICY_RESULT_MARKER, is_tool_result_failure, openapi_result_success
 from apps.opspilot.metis.llm.common.tool_input import tool_input_request
 from apps.opspilot.services.python_sandbox.result_backend import RESULT_READ_TOOLS
 from apps.opspilot.services.workflow_attachment_service import MINIO_CONNECTION_FAILURE_MESSAGE
@@ -294,7 +294,11 @@ def repeated_successful_tool_denial(request: Any) -> ToolMessage | None:
     args_key = _canonical_tool_args(call.get("args"))
     args_by_id: dict[str, tuple[str, str]] = {}
     messages = _request_messages(request)
-    for message in messages:
+    read = is_read_only_query(request)
+    last_refresh = -1
+    for index, message in enumerate(messages):
+        if read and isinstance(message, HumanMessage) and re.search(r"刷新|重新(?:查询|获取|拉取|读取)|再查一次|\b(?:refresh|refetch|requery)\b", message.text, re.I):
+            last_refresh = index
         for previous in getattr(message, "tool_calls", None) or []:
             if not isinstance(previous, dict) or not previous.get("id"):
                 continue
@@ -303,9 +307,6 @@ def repeated_successful_tool_denial(request: Any) -> ToolMessage | None:
                 _canonical_tool_args(previous.get("args")),
             )
     last_question = None
-    read = is_read_only_query(request)
-    human = next((i for i in range(len(messages) - 1, -1, -1) if isinstance(messages[i], HumanMessage)), -1)
-    refresh = human >= 0 and re.search(r"刷新|重新(?:查询|获取|拉取|读取)|再查一次|\b(?:refresh|refetch|requery)\b", messages[human].text, re.I)
     for index, message in enumerate(messages):
         if not isinstance(message, ToolMessage) or args_by_id.get(message.tool_call_id) != (name, args_key):
             continue
@@ -315,12 +316,19 @@ def repeated_successful_tool_denial(request: Any) -> ToolMessage | None:
         if str(getattr(message, "status", "") or "").lower() == "error":
             continue
         content = str(getattr(message, "content", "") or "")
-        if read and (message.response_metadata.get(EXPIRED_RESULT_FILE) or content == CLEARED_TOOL_RESULT_PLACEHOLDER or (refresh and index < human)):
+        if read and (message.response_metadata.get(EXPIRED_RESULT_FILE) or content == CLEARED_TOOL_RESULT_PLACEHOLDER or index < last_refresh):
             continue
-        if POLICY_RESULT_MARKER in content or is_tool_result_failure(content):
+        if POLICY_RESULT_MARKER in content:
             continue
         if read and name == "openapi_http":
+            # 旧会话没有宿主在大结果转存前记录的状态，只能按完整原文判定。
+            metadata = message.response_metadata
+            success = metadata["openapi_success"] if "openapi_success" in metadata else openapi_result_success(content)
+            if success is not True:
+                continue
             return message.model_copy(update={"tool_call_id": call_id, "response_metadata": {**message.response_metadata, "query_reused": True}})
+        if is_tool_result_failure(content):
+            continue
         return _retry_denial(
             name,
             call_id,

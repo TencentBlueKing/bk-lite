@@ -5,11 +5,14 @@ import nats_client
 
 def _caller_context(user_info):
     from apps.cmdb.nats import nats as cmdb_nats
-    from apps.cmdb.services.context_permission import build_permission_map, normalize_permission_user
+    from apps.cmdb.services.context_permission import build_instance_count_permission, normalize_permission_user
 
     context = user_info or {}
+    count_permission = build_instance_count_permission(context)
     return {
-        "permission_map": build_permission_map(context),
+        "permission_map": None if count_permission is None else count_permission.permissions_map,
+        "permission_by_model": None if count_permission is None else count_permission.permission_by_model,
+        "fallback_permissions_map": None if count_permission is None else count_permission.fallback_permissions_map,
         "user": normalize_permission_user(context.get("user"), domain=context.get("domain")),
         "language": cmdb_nats._resolve_nats_cmdb_language(context),
         "parse_locator": cmdb_nats._parse_room3d_server_room_locator,
@@ -30,6 +33,8 @@ def get_room_device_type_distribution(server_room_id=None, user_info=None, **kwa
         user=context["user"],
         language=context["language"],
         parse_locator=context["parse_locator"],
+        permission_by_model=context["permission_by_model"],
+        fallback_permissions_map=context["fallback_permissions_map"],
     )
 
 
@@ -47,6 +52,8 @@ def get_room_rack_capacity(server_room_id=None, view=None, limit=None, user_info
         permission_map=context["permission_map"],
         user=context["user"],
         parse_locator=context["parse_locator"],
+        permission_by_model=context["permission_by_model"],
+        fallback_permissions_map=context["fallback_permissions_map"],
     )
 
 
@@ -71,4 +78,6 @@ def get_room_active_alarms(
         user=context["user"],
         language=context["language"],
         parse_locator=context["parse_locator"],
+        permission_by_model=context["permission_by_model"],
+        fallback_permissions_map=context["fallback_permissions_map"],
     )

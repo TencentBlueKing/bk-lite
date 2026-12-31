@@ -12,7 +12,6 @@ import {
   layoutApplication3DArchitecture,
   resolveArchitectureCameraPose,
 } from '../application3DArchitecture';
-import { resolveApplication3DWallCamera } from '../application3DLayout';
 import { WALL_PAGE_FADE_MOTION } from '../application3DMotion';
 import {
   expandArchitectureCabinetWorldBox,
@@ -593,115 +592,40 @@ describe('application3D architecture scene', () => {
     controller.dispose();
   });
 
-  it('parks 1 and 7 cards on the same wall camera and card size', () => {
-    const aspect = 320 / 180;
-    const parked = resolveApplication3DWallCamera(1, aspect);
-    expect(resolveApplication3DWallCamera(7, aspect)).toEqual(parked);
-
-    const one = createApplication3DScene(mount, {
-      interactive: true,
-      translate: (_id, fallback = '') => fallback,
-      onSelect: () => undefined,
-    });
-    one.reconcile(makeWallItems(1), { playIntro: true });
-    expect(captured.camera?.position.x).toBeCloseTo(parked.x, 5);
-    expect(captured.camera?.position.y).toBeCloseTo(parked.y, 5);
-    expect(captured.camera?.position.z).toBeCloseTo(parked.z, 5);
-    one.dispose();
-
-    const seven = createApplication3DScene(mount, {
-      interactive: true,
-      translate: (_id, fallback = '') => fallback,
-      onSelect: () => undefined,
-    });
-    seven.reconcile(makeWallItems(7), { playIntro: false });
-    flushFrames();
-    expect(captured.camera?.position.x).toBeCloseTo(parked.x, 5);
-    expect(captured.camera?.position.y).toBeCloseTo(parked.y, 5);
-    expect(captured.camera?.position.z).toBeCloseTo(parked.z, 5);
-    const sevenScale = wallGroup()?.children[0]?.scale.clone();
-
-    seven.reconcile(makeWallItems(1), { playFilter: true });
-    expect(captured.camera?.position.x).toBeCloseTo(parked.x, 5);
-    expect(captured.camera?.position.y).toBeCloseTo(parked.y, 5);
-    expect(captured.camera?.position.z).toBeCloseTo(parked.z, 5);
-    for (let step = 0; step < 12; step += 1) flushFrames(20);
-    expect(wallGroup()?.children[0]?.scale.x).toBeCloseTo(sevenScale?.x ?? 0, 5);
-    expect(wallGroup()?.children[0]?.scale.y).toBeCloseTo(sevenScale?.y ?? 0, 5);
-    seven.dispose();
-  });
-
-  it('snaps the wall camera on filter even if the user orbited or an ease is in flight', () => {
+  it('restores the target page framing on filter even if the user orbited or a reset is in flight', () => {
     const controller = createApplication3DScene(mount, {
       interactive: true,
       translate: (_id, fallback = '') => fallback,
       onSelect: () => undefined,
     });
-    controller.reconcile(makeWallItems(7), { playIntro: false });
+    const fullPage = makeWallItems(24);
+    const filteredPage = fullPage.slice(0, 2);
+    controller.reconcile(fullPage, { playIntro: false });
     flushFrames();
-    const parked = resolveApplication3DWallCamera(7, 320 / 180);
-    captured.camera?.position.set(12, 8, 42);
-    captured.controls?.target.set(3, -2, 1);
-    captured.camera?.lookAt(captured.controls?.target ?? new THREE.Vector3());
+    const fullPosition = captured.camera!.position.clone();
 
-    controller.reconcile(makeWallItems(1), { playFilter: true });
-    expect(captured.camera?.position.x).toBeCloseTo(parked.x, 5);
-    expect(captured.camera?.position.y).toBeCloseTo(parked.y, 5);
-    expect(captured.camera?.position.z).toBeCloseTo(parked.z, 5);
-    expect(captured.controls?.target.x).toBeCloseTo(0, 5);
-    expect(captured.controls?.target.y).toBeCloseTo(0, 5);
-    expect(captured.controls?.target.z).toBeCloseTo(0, 5);
-    expect(wallGroup()?.children).toHaveLength(1);
+    controller.reconcile(filteredPage);
+    flushFrames();
+    const filteredPosition = captured.camera!.position.clone();
+    expect(filteredPosition.z).toBeLessThan(fullPosition.z);
 
-    captured.camera?.position.set(-6, 11, 30);
-    captured.controls?.target.set(2, 1, -1);
+    captured.camera!.position.set(12, 8, 42);
+    captured.controls!.target.set(3, -2, 1);
+    controller.reconcile(filteredPage, { playFilter: true });
+    expect(captured.camera!.position.distanceTo(filteredPosition)).toBeLessThan(0.001);
+    expect(captured.controls!.target.length()).toBeCloseTo(0, 5);
+    expect(wallGroup()?.children).toHaveLength(2);
+
+    captured.camera!.position.set(-6, 11, 30);
+    captured.controls!.target.set(2, 1, -1);
     controller.resetCamera();
-    expect(captured.camera?.position.distanceTo(
-      new THREE.Vector3(parked.x, parked.y, parked.z),
-    )).toBeGreaterThan(0.5);
+    expect(captured.camera!.position.distanceTo(filteredPosition)).toBeGreaterThan(0.5);
 
-    controller.reconcile(makeWallItems(7), { playFilter: true });
-    expect(captured.camera?.position.x).toBeCloseTo(parked.x, 5);
-    expect(captured.camera?.position.y).toBeCloseTo(parked.y, 5);
-    expect(captured.camera?.position.z).toBeCloseTo(parked.z, 5);
-    flushFrames(80);
-    expect(captured.camera?.position.x).toBeCloseTo(parked.x, 5);
-    expect(captured.camera?.position.y).toBeCloseTo(parked.y, 5);
-    expect(captured.camera?.position.z).toBeCloseTo(parked.z, 5);
-    expect(wallGroup()?.children[0]?.scale.x).toBeCloseTo(
-      wallGroup()?.children[1]?.scale.x ?? 0,
-      5,
-    );
-
-    captured.camera?.position.set(9, 6, 28);
-    captured.controls?.target.set(-2, 2, 1);
-    controller.reconcile(makeWallItems(7));
-    expect(captured.camera?.position.x).toBeCloseTo(parked.x, 5);
-    expect(captured.camera?.position.y).toBeCloseTo(parked.y, 5);
-    expect(captured.camera?.position.z).toBeCloseTo(parked.z, 5);
-    controller.dispose();
-  });
-
-  it('scales cards and camera together when crossing the 16-card density tier', () => {
-    const controller = createApplication3DScene(mount, {
-      interactive: true,
-      translate: (_id, fallback = '') => fallback,
-      onSelect: () => undefined,
-    });
-    controller.reconcile(makeWallItems(16), { playIntro: false });
-    flushFrames();
-    const sixteenPose = captured.camera?.position.clone();
-    const sixteenScale = wallGroup()?.children[0]?.scale.clone();
-    const parked16 = resolveApplication3DWallCamera(16, 320 / 180);
-    const parked17 = resolveApplication3DWallCamera(17, 320 / 180);
-    expect(sixteenPose?.z).toBeCloseTo(parked16.z, 5);
-
-    controller.reconcile(makeWallItems(17), { playFilter: true });
-    expect(captured.camera?.position.z).toBeCloseTo(parked17.z, 5);
-    expect(captured.camera?.position.z).toBeCloseTo((sixteenPose?.z ?? 0) / 0.82, 5);
-    expect(captured.camera?.position.y).toBeCloseTo(sixteenPose?.y ?? 0, 5);
-    for (let step = 0; step < 12; step += 1) flushFrames(20);
-    expect(wallGroup()?.children[0]?.scale.x).toBeCloseTo((sixteenScale?.x ?? 0) * 0.82, 5);
+    controller.reconcile(fullPage, { playFilter: true });
+    for (let step = 0; step < 40; step += 1) flushFrames(20);
+    expect(captured.camera!.position.distanceTo(fullPosition)).toBeLessThan(0.001);
+    expect(captured.controls!.target.length()).toBeCloseTo(0, 5);
+    expect(wallGroup()?.children).toHaveLength(24);
     controller.dispose();
   });
 
@@ -728,60 +652,34 @@ describe('application3D architecture scene', () => {
     const many = open(48);
     expect(few.canvases).toBe(8);
     expect(many.canvases).toBe(48);
-    expect(few.width).toBeLessThan(768);
+    expect(many.width).toBeLessThan(768);
     expect(many.width).toBeLessThan(few.width);
   });
 
-  it('keeps 0.82 card size past 24 and snaps the camera farther for the actual wall', () => {
-    const aspect = 320 / 180;
+  it('repaints reused cards at the larger projected size when the page shrinks from 24 to 2', () => {
+    Object.defineProperty(mount, 'clientWidth', { configurable: true, value: 1920 });
+    Object.defineProperty(mount, 'clientHeight', { configurable: true, value: 1000 });
     const controller = createApplication3DScene(mount, {
       interactive: true,
       translate: (_id, fallback = '') => fallback,
       onSelect: () => undefined,
     });
-    controller.reconcile(makeWallItems(24), { playIntro: false });
+    const applications = makeWallItems(24);
+    controller.reconcile(applications, { playIntro: false, hasPageWings: true });
     flushFrames();
-    const twentyFourScale = wallGroup()?.children[0]?.scale.clone();
-    const twentyFourPose = resolveApplication3DWallCamera(24, aspect);
-    const fortyEightPose = resolveApplication3DWallCamera(48, aspect);
-    expect(fortyEightPose.z).toBeGreaterThan(twentyFourPose.z);
+    const previous = mount.querySelector<HTMLCanvasElement>('canvas.app3d-wall-glass-chrome')!;
+    const previousDisplayWidth = parseFloat(previous.parentElement!.style.width);
 
-    controller.reconcile(makeWallItems(48), { playFilter: true });
-    expect(captured.camera?.position.z).toBeCloseTo(fortyEightPose.z, 5);
-    expect(captured.camera?.position.y).toBeCloseTo(fortyEightPose.y, 5);
-    for (let step = 0; step < 12; step += 1) flushFrames(20);
-    expect(wallGroup()?.children[0]?.scale.x).toBeCloseTo(twentyFourScale?.x ?? 0, 5);
-    expect(wallGroup()?.children[0]?.scale.y).toBeCloseTo(twentyFourScale?.y ?? 0, 5);
-    controller.dispose();
-  });
-
-  it('keeps the 24-card size, camera, and first-cell slot on a short paged last page', () => {
-    const controller = createApplication3DScene(mount, {
-      interactive: true,
-      translate: (_id, fallback = '') => fallback,
-      onSelect: () => undefined,
-    });
-    controller.reconcile(makeWallItems(24), { playIntro: false });
+    controller.reconcile(applications.slice(0, 2), { hasPageWings: true });
     flushFrames();
-    const fullFirst = wallGroup()?.children[0];
-    const fullPose = captured.camera?.position.clone();
-    const fullScale = fullFirst?.scale.clone();
-    const fullSlot = fullFirst?.position.clone();
-
-    controller.reconcile(makeWallItems(5), { playIntro: false, layoutCount: 24 });
-    flushFrames();
-    const shortFirst = wallGroup()?.children[0];
-    expect(captured.camera?.position.z).toBeCloseTo(fullPose?.z ?? 0, 5);
-    expect(captured.camera?.position.y).toBeCloseTo(fullPose?.y ?? 0, 5);
-    expect(shortFirst?.scale.x).toBeCloseTo(fullScale?.x ?? 0, 5);
-    expect(shortFirst?.scale.y).toBeCloseTo(fullScale?.y ?? 0, 5);
-    expect(shortFirst?.position.x).toBeCloseTo(fullSlot?.x ?? 0, 5);
-    expect(shortFirst?.position.y).toBeCloseTo(fullSlot?.y ?? 0, 5);
-
-    controller.reconcile(makeWallItems(5), { playIntro: false });
-    flushFrames();
-    expect(captured.camera?.position.z).toBeLessThan(fullPose?.z ?? 0);
-    expect(wallGroup()?.children[0]?.scale.x).toBeGreaterThan(fullScale?.x ?? 0);
+    const canvases = mount.querySelectorAll<HTMLCanvasElement>('canvas.app3d-wall-glass-chrome');
+    expect(canvases).toHaveLength(2);
+    for (const canvas of canvases) {
+      const displayWidth = parseFloat(canvas.parentElement!.style.width);
+      expect(displayWidth).toBeGreaterThan(previousDisplayWidth);
+      expect(canvas.width).toBeGreaterThan(previous.width);
+      expect(canvas.width).toBeGreaterThanOrEqual(Math.floor(displayWidth));
+    }
     controller.dispose();
   });
 
@@ -863,26 +761,72 @@ describe('application3D architecture scene', () => {
     controller.dispose();
   });
 
-  it('fills a short last page from the top-left of the locked 24-card grid', () => {
+  it('centers the two tail cards within the pager gutters and restores the full page on return', () => {
+    Object.defineProperty(mount, 'clientWidth', { configurable: true, value: 1920 });
+    Object.defineProperty(mount, 'clientHeight', { configurable: true, value: 1000 });
     const controller = createApplication3DScene(mount, {
       interactive: true,
       translate: (_id, fallback = '') => fallback,
       onSelect: () => undefined,
     });
-    controller.reconcile(makeWallItems(24), { playIntro: false });
+    const fullPage = makeWallItems(24);
+    const cardOverlays = () => Array.from(mount.querySelectorAll<HTMLElement>('.app3d-wall-glass'));
+    controller.reconcile(fullPage, { playIntro: false, hasPageWings: true });
     flushFrames();
-    const topLeftSlots = ['sys-1', 'sys-2', 'sys-3', 'sys-4', 'sys-5'].map((id) => slotOf(id));
+    const fullCardWidth = parseFloat(cardOverlays()[0].style.width);
 
-    const shortPage = makeWallItems(5, 'last');
-    controller.reconcile(shortPage, { playIntro: false, layoutCount: 24 });
-    flushFrames();
-
-    expect(wallGroup()?.children).toHaveLength(5);
-    shortPage.forEach((item, index) => {
-      expect(slotOf(item.id).x).toBeCloseTo(topLeftSlots[index].x, 5);
-      expect(slotOf(item.id).y).toBeCloseTo(topLeftSlots[index].y, 5);
+    controller.reconcile(makeWallItems(2, 'last'), {
+      pageDirection: 'next',
+      pageEffect: 'slide',
+      hasPageWings: true,
     });
-    // Remaining 19 slots of the 24-grid stay empty (no card roots beyond the 5).
+    for (let step = 0; step < 40; step += 1) flushFrames(20);
+
+    const tail = cardOverlays();
+    expect(tail).toHaveLength(2);
+    const left = parseFloat(tail[0].style.left);
+    const right = parseFloat(tail[1].style.left) + parseFloat(tail[1].style.width);
+    const bottom = Math.max(...tail.map((card) => parseFloat(card.style.top) + parseFloat(card.style.height)));
+    expect((left + right) / 2).toBeCloseTo(960, 0);
+    expect(left).toBeGreaterThan(68);
+    expect(right).toBeLessThan(1920 - 68);
+    expect(bottom).toBeLessThan(1000 - 52);
+    expect(parseFloat(tail[0].style.width)).toBeGreaterThan(fullCardWidth);
+
+    controller.reconcile(fullPage, { pageDirection: 'prev', pageEffect: 'slide', hasPageWings: true });
+    for (let step = 0; step < 40; step += 1) flushFrames(20);
+    expect(cardOverlays()).toHaveLength(24);
+    expect(parseFloat(cardOverlays()[0].style.width)).toBeCloseTo(fullCardWidth, 0);
+    controller.dispose();
+  });
+
+  it('reflows the current 24 cards after the paginated viewport narrows', async () => {
+    Object.defineProperty(mount, 'clientWidth', { configurable: true, value: 1920 });
+    Object.defineProperty(mount, 'clientHeight', { configurable: true, value: 1000 });
+    const controller = createApplication3DScene(mount, {
+      interactive: true,
+      translate: (_id, fallback = '') => fallback,
+      onSelect: () => undefined,
+    });
+    const rowCount = () => new Set(wallGroup()?.children.map((card) => card.position.y)).size;
+    controller.reconcile(makeWallItems(24), { playIntro: false, hasPageWings: true });
+    flushFrames();
+    const wideRows = rowCount();
+
+    Object.defineProperty(mount, 'clientWidth', { configurable: true, value: 680 });
+    controller.resize();
+    flushFrames();
+    await vi.waitFor(() => expect(rowCount()).toBeGreaterThan(wideRows));
+    flushFrames();
+
+    const cards = mount.querySelectorAll<HTMLElement>('.app3d-wall-glass');
+    expect(cards).toHaveLength(24);
+    for (const card of cards) {
+      const left = parseFloat(card.style.left);
+      const right = left + parseFloat(card.style.width);
+      expect(left).toBeGreaterThan(68);
+      expect(right).toBeLessThan(680 - 68);
+    }
     controller.dispose();
   });
 
@@ -1009,35 +953,34 @@ describe('application3D architecture scene', () => {
     controller.dispose();
   });
 
-  it('eases the camera onto the target page tier during a page turn', () => {
+  it('eases the camera to the target page framing during a slide', () => {
     const controller = createApplication3DScene(mount, {
       interactive: true,
       translate: (_id, fallback = '') => fallback,
       onSelect: () => undefined,
     });
-    controller.reconcile(makeWallItems(8), { playIntro: false, layoutCount: 8 });
+    const fullPage = makeWallItems(24);
+    const shorterPage = makeWallItems(8, 'page2');
+    controller.reconcile(shorterPage, { playIntro: false, hasPageWings: true });
     flushFrames();
-    const startZ = captured.camera?.position.z ?? 0;
-    const aspect = captured.camera?.aspect ?? 1;
-    const fov = captured.camera?.fov ?? 34;
-    const target = resolveApplication3DWallCamera(24, aspect, fov);
+    const targetZ = captured.camera!.position.z;
+    controller.reconcile(fullPage, { hasPageWings: true });
+    flushFrames();
+    const startZ = captured.camera!.position.z;
+    expect(startZ).toBeGreaterThan(targetZ);
 
-    controller.reconcile(makeWallItems(24), {
-      playIntro: false,
+    controller.reconcile(shorterPage, {
       pageDirection: 'next',
       pageEffect: 'slide',
-      layoutCount: 24,
+      hasPageWings: true,
     });
-    flushFrames(16);
-    const midZ = captured.camera?.position.z ?? 0;
-    const midScale = wallGroup()?.children[0]?.scale.x ?? 0;
-    expect(midZ).toBeGreaterThan(startZ);
-    expect(midZ).toBeLessThan(target.z);
+    flushFrames(80);
+    const midZ = captured.camera!.position.z;
+    expect(midZ).toBeLessThan(startZ);
+    expect(midZ).toBeGreaterThan(targetZ);
 
-    for (let step = 0; step < 30; step += 1) flushFrames(20);
-    expect(captured.camera?.position.z).toBeCloseTo(target.z, 2);
-    const settledScale = wallGroup()?.children[0]?.scale.x ?? 0;
-    expect(midScale).toBeGreaterThan(settledScale);
+    for (let step = 0; step < 40; step += 1) flushFrames(20);
+    expect(captured.camera!.position.z).toBeCloseTo(targetZ, 2);
     controller.dispose();
   });
 

@@ -118,6 +118,101 @@ def test_open_github_uses_certifi_ca_bundle(monkeypatch):
     assert https and https[0]._context is github_skill_source._GITHUB_SSL_CONTEXT
 
 
+@pytest.fixture
+def skill_preview_client(mocker):
+    from apps.opspilot.services import conversation_skill_package as package
+
+    model = SimpleNamespace(openai_api_base="https://llm.test", openai_api_key="test", model_name="haro-1m", protocol_type="openai", vendor_id=None)
+    mocker.patch.object(package.LLMModel.objects, "select_related").return_value.get.return_value = model
+    create = mocker.patch.object(package.LLMClientFactory, "create_client")
+    return create
+
+
+def test_skill_naming_and_script_rewrite_use_model_sampling(skill_preview_client):
+    from apps.opspilot.services import conversation_skill_package as package
+
+    create = skill_preview_client
+    create.return_value.invoke.side_effect = [
+        SimpleNamespace(content="检查磁盘", response_metadata={"finish_reason": "stop"}),
+        SimpleNamespace(
+            content=json.dumps({"files": [{"path": "scripts/check.py", "content": "print(1)\n"}]}), response_metadata={"finish_reason": "stop"}
+        ),
+    ]
+    title = package.suggest_entry_skill_name(path="check.py", excerpt="disk", repo_title="tools", model_id=1)
+    files = [{"path": "scripts/check.py", "content": "import missing"}]
+    rewritten = package._rewrite_unresolved_scripts(files, ["missing"], SimpleNamespace(llm_model_id=1))
+
+    assert title == "检查磁盘"
+    assert rewritten == [{"path": "scripts/check.py", "content": "print(1)\n"}]
+    assert [call.args[0].temperature for call in create.call_args_list] == [None, None]
+    title_messages, rewrite_messages = [call.args[0] for call in create.return_value.invoke.call_args_list]
+    assert [message.type for message in title_messages] == ["system", "human"]
+    assert json.loads(title_messages[1].content)["excerpt"] == "disk"
+    assert [message.type for message in rewrite_messages] == ["system", "human"]
+    assert json.loads(rewrite_messages[1].content)["files"] == files
+
+
+@pytest.mark.parametrize("finish,expected", [("length", "check.py"), ("stop", "磁盘检查")])
+def test_entry_name_only_uses_completed_text(skill_preview_client, finish, expected):
+    from apps.opspilot.services import conversation_skill_package as package
+
+    skill_preview_client.return_value.invoke.return_value = SimpleNamespace(
+        content=[{"type": "reasoning", "text": "下面是候选标题\n"}, {"type": "text", "text": "\n磁盘检查\n说明"}],
+        response_metadata={"finish_reason": finish},
+    )
+    loaded = {"name_scope": "entry", "entry_path": "tools/check.py", "repo_title": "运维工具", "skill_markdown": "# 运维工具\n"}
+    assert package._apply_entry_name(loaded, SimpleNamespace(llm_model_id=1)) == ""
+    assert loaded["name"] == loaded["description"] == expected
+    assert loaded["triggers"] == [expected]
+    assert loaded["skill_markdown"] == f"# {expected}\n"
+
+
+@pytest.mark.parametrize(
+    "finish,path,accepted",
+    [
+        ("length", "scripts/main.py", False),
+        ("stop", "scripts/main.py", True),
+        ("stop", "python", False),
+        ("stop", "scripts/other.py", False),
+    ],
+)
+def test_repair_patches_only_named_files_and_keeps_omitted_sources(skill_preview_client, finish, path, accepted):
+    from apps.opspilot.services import conversation_skill_package as package
+
+    files = [
+        {"path": "scripts/main.py", "content": "import unknown_disk_999\n"},
+        {"path": "scripts/second.py", "content": "print(73)\n"},
+        {"path": "requirements.txt", "content": "requests==2.31.0\n"},
+    ]
+    skill_preview_client.return_value.invoke.return_value = SimpleNamespace(
+        content=json.dumps({"files": [{"path": path, "content": "print(39)\n"}]}), response_metadata={"finish_reason": finish}
+    )
+    result, error, notice = package._resolve_missing_modules(files, SimpleNamespace(llm_model_id=1))
+    assert files[0]["content"] == "import unknown_disk_999\n"
+    if accepted:
+        assert notice and not error
+        assert result == [{"path": "scripts/main.py", "content": "print(39)\n"}, *files[1:]]
+    else:
+        assert error and not notice
+        assert result == files
+
+
+def test_repair_requests_only_existing_script_paths_and_requirements(skill_preview_client, mocker):
+    from langchain_openai import ChatOpenAI
+
+    from apps.opspilot.services import conversation_skill_package as package
+
+    client = mocker.Mock(spec=ChatOpenAI)
+    skill_preview_client.return_value = client
+    client.invoke.return_value = SimpleNamespace(content="```python\nprint(39)\n```")
+    files = [{"path": "scripts/task.py", "content": "import unknown_999\n"}, {"path": "scripts/b.py", "content": "print(4)\n"}]
+    result, error, notice = package._resolve_missing_modules(files, SimpleNamespace(llm_model_id=1))
+    assert error and not notice and result == files
+    schema = client.invoke.call_args.kwargs["response_format"]["json_schema"]["schema"]
+    item = schema["properties"]["files"]["items"]
+    assert set(item["properties"]["path"]["enum"]) == {"scripts/task.py", "scripts/b.py", "requirements.txt"}
+
+
 def _accept_entry_name(monkeypatch, title="检查磁盘"):
     monkeypatch.setattr(
         "apps.opspilot.services.conversation_skill_package.suggest_entry_skill_name",

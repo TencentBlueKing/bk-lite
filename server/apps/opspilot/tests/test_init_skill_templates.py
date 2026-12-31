@@ -7,13 +7,14 @@ from django.core.management import call_command
 
 from apps.core.management.commands.batch_init import Command
 from apps.opspilot.enum import BotTypeChoice
-from apps.opspilot.models import Bot, BotConversationHistory, BotWorkFlow, LLMSkill, SkillChannel, SkillConversation
+from apps.opspilot.models import Bot, BotConversationHistory, BotWorkFlow, LLMSkill, SkillChannel, SkillConversation, SkillPackage
+from apps.opspilot.services.skill_package.builtin_seed import DEFAULT_SUPPORT_ROOT, seed_builtin_skill_package
 from apps.opspilot.services.skill_template_catalog import CHATFLOW_DATA_DIR, TEMPLATE_CONFIG_FIELDS, TEMPLATE_DATA_DIR, SkillTemplateCatalogService
 from apps.opspilot.tests.test_slice_ops_llm_views import _body, _dispatch
 from apps.opspilot.viewsets.llm_view import LLMViewSet
 
 pytestmark = pytest.mark.django_db
-EXPECTED_NAMES = {"AI智能助手", "Kubernetes 助手", "Postgres DB 助手", "Web 应用巡检助手"}
+EXPECTED_NAMES = {"AI智能助手", "Kubernetes 助手", "Postgres DB 助手", "Web 应用巡检助手", "主机容量规划助手"}
 
 
 def _seed_skill(name):
@@ -42,7 +43,11 @@ def test_sync_is_idempotent_and_preserves_user_instances_and_templates():
     for template in templates:
         assert template.skill_id.startswith("builtin:opspilot:")
         assert template.llm_model_id is None and template.memory_space_id is None
-        assert template.team == template.usage_team == template.skill_params == template.skill_packages == []
+        assert template.team == template.usage_team == template.skill_params == []
+        if template.name == "主机容量规划助手":
+            assert template.skill_packages == [{"package_id": "host-capacity-planning", "version": "1.0.2"}]
+        else:
+            assert template.skill_packages == []
         assert template.skill_package_params == {} and not template.wiki_knowledge_bases.exists()
         assert all(set(tool) == {"name", "kwargs"} and tool["kwargs"] == [] for tool in template.tools)
 
@@ -76,7 +81,7 @@ def test_adopts_only_matching_legacy_release_templates(key, legacy_introduction)
     custom_description.refresh_from_db()
     assert old.is_builtin and old.skill_id == f"builtin:opspilot:{key}"
     assert old.introduction == definition["introduction"]
-    assert LLMSkill.objects.filter(is_builtin=True, is_template=True).count() == 4
+    assert LLMSkill.objects.filter(is_builtin=True, is_template=True).count() == len(EXPECTED_NAMES)
     assert not other.is_builtin and other.skill_prompt == "user authored"
     assert not custom_description.is_builtin and custom_description.introduction == "user authored introduction"
 
@@ -107,7 +112,7 @@ def test_upgrade_preserves_all_existing_instance_fields(command):
         call_command(command)
         assert list(LLMSkill.objects.filter(is_template=False).order_by("id").values()) == skills_before
         assert list(Bot.objects.order_by("id").values()) == bots_before
-        assert LLMSkill.objects.filter(is_template=True, is_builtin=True).count() == 4
+        assert LLMSkill.objects.filter(is_template=True, is_builtin=True).count() == len(EXPECTED_NAMES)
 
 
 @pytest.mark.parametrize("command", ["init_skill_templates", "init_chatflow", "init_llm"])
@@ -193,6 +198,52 @@ def test_startup_and_legacy_commands_do_not_create_instances(monkeypatch):
     for _ in range(2):
         for command in ("init_skill_templates", "init_chatflow", "init_llm"):
             call_command(command)
-    assert LLMSkill.objects.filter(is_template=True, is_builtin=True).count() == 4
+    assert LLMSkill.objects.filter(is_template=True, is_builtin=True).count() == len(EXPECTED_NAMES)
     assert not LLMSkill.objects.filter(is_template=False).exists()
     assert not Bot.objects.exists()
+
+
+def test_capacity_template_binds_seeded_package_only_on_use(tmp_path, mocker):
+    mocker.patch("apps.opspilot.viewsets.llm_view.log_operation")
+    call_command("init_skill_templates")
+    templates = _body(_dispatch(LLMViewSet, "get_template_list", "get"))
+    template = next(row for row in templates if row["name"] == "主机容量规划助手")
+    assert template["guide"].count("[") == 3
+    assert {item["name"] for item in template["tools"]} == {"openapi_http", "attachment_file"}
+    assert not SkillChannel.objects.exists()
+    assert not LLMSkill.objects.filter(is_template=False).exists()
+
+    payload = {key: value for key, value in template.items() if key != "id"}
+    payload["template_id"] = template["id"]
+    payload["skill_packages"] = [{"id": 999, "package_id": "untrusted"}]
+    seed_builtin_skill_package(DEFAULT_SUPPORT_ROOT / "host-capacity-planning", storage_root=tmp_path)
+    package = SkillPackage.objects.get(package_id="host-capacity-planning")
+    assert package.is_build_in and package.name == "主机容量规划"
+    response = _dispatch(LLMViewSet, "create", "post", data=payload)
+    assert response.status_code == 201
+    created = LLMSkill.objects.get(pk=_body(response)["id"])
+    assert not created.is_template and not created.is_builtin and created.llm_model_id is None
+    assert not SkillChannel.objects.exists()
+    assert created.skill_packages[0]["id"] == package.pk
+    assert created.skill_packages[0]["package_id"] == package.package_id
+    assert created.skill_package_params == {}
+    assert "storage_path" not in created.skill_packages[0]
+    assert created.guide == template["guide"]
+    assert created.skill_prompt == template["skill_prompt"]
+
+
+@pytest.mark.parametrize("override", [{"domain": "foreign"}, {"is_build_in": False}, {"is_enabled": False}, {"version": "0.1"}])
+def test_capacity_template_rejects_unavailable_package(override):
+    call_command("init_skill_templates")
+    template = LLMSkill.objects.get(skill_id="builtin:opspilot:host_capacity_planning")
+    SkillPackage.objects.create(**{**template.skill_packages[0], "domain": "domain.com", "is_build_in": True, **override})
+    response = _dispatch(LLMViewSet, "create", "post", data={"name": "copy", "template_id": template.pk})
+    assert response.status_code == 400
+    assert not LLMSkill.objects.filter(is_template=False).exists()
+
+
+def test_create_does_not_resolve_user_template_packages():
+    private = LLMSkill.objects.create(name="private", team=[2], is_template=True)
+    response = _dispatch(LLMViewSet, "create", "post", data={"name": "copy", "template_id": private.pk})
+    assert response.status_code == 400
+    assert not LLMSkill.objects.filter(is_template=False).exists()

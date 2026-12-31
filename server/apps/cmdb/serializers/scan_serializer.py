@@ -5,7 +5,6 @@ from rest_framework import serializers
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
-from apps.cmdb.constants.constants import PERMISSION_TASK
 from apps.cmdb.models.scan_model import (
     SCAN_AGENT_CREDENTIAL_ID,
     SCAN_ALLOWED_FAMILIES,
@@ -64,8 +63,13 @@ def _validate_ipv4_range(begin, end):
 
 
 class ScanTaskListSerializer(AuthSerializer):
-    permission_key = PERMISSION_TASK
     latest_execution = serializers.SerializerMethodField()
+
+    def __init__(self, instance=None, data=serializers.empty, **kwargs):
+        UsernameSerializer.__init__(self, instance=instance, data=data, **kwargs)
+
+    def get_permissions(self, instance):
+        return ["View", "Operate"]
 
     class Meta:
         model = ScanTask
@@ -110,7 +114,11 @@ class ScanTaskListSerializer(AuthSerializer):
 
 
 class ScanTaskSerializer(AuthSerializer):
-    permission_key = PERMISSION_TASK
+    def __init__(self, instance=None, data=serializers.empty, **kwargs):
+        UsernameSerializer.__init__(self, instance=instance, data=data, **kwargs)
+
+    def get_permissions(self, instance):
+        return ["View", "Operate"]
 
     class Meta:
         model = ScanTask

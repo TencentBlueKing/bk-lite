@@ -1,6 +1,6 @@
 """Sidecar 周期请求并发闸门。
 
-覆盖 specs/changes/sidecar-db-concurrency-gate 的测试约定：路径范围、限流、
+覆盖 Sidecar 数据库并发限制：路径范围、限流、
 先到先得、排队超时、名额不泄漏、关闭开关、真实 ASGI 装配、同步客户端结果和超时日志。
 """
 

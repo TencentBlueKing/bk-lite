@@ -297,3 +297,51 @@ def test_metric_range_success_is_cached_for_the_same_turn():
         catalog = invoke_openapi_http("GET", "system-mgmt/openapi-catalog", None, None, config)
     assert catalog["success"] is True
     assert latest_monitor_metric_query("exec-range", "42")["instance_ids"] == ["7"]
+
+
+@pytest.mark.parametrize(
+    ("successes", "status", "reusable"),
+    [(0, "failed", False), (1, "partial", None), (2, "complete", True)],
+)
+def test_batch_result_keeps_rows_and_only_reuses_complete_queries(successes, status, reusable):
+    from apps.opspilot.metis.llm.common.tool_failure import openapi_result_success
+
+    _row()
+    ids = ["east", "west"]
+    items = [
+        {"instance_id": pk, "result": True, "series": []} if i < successes else {"instance_id": pk, "result": False, "message": "missing"}
+        for i, pk in enumerate(ids)
+    ]
+    body = {"result": True, "data": {"metric_id": 75, "items": items}}
+    config = {"configurable": {"caller_identity": dict(_CALLER), "execution_id": f"exec-batch-{successes}"}}
+    with patch("apps.opspilot.metis.llm.tools.openapi_http.send_gateway_request", return_value=(200, json.dumps(body))):
+        reply = invoke_openapi_http("GET", "monitor/metrics/range", {"metric_id": 75, "instance_ids": ids}, None, config)
+        unrelated = invoke_openapi_http("GET", "cmdb/models", None, None, config)
+
+    assert reply["data"]["body"] == body
+    assert reply["data"]["batch"] == {"status": status, "succeeded": successes, "failed": 2 - successes, "empty_series": successes}
+    assert openapi_result_success(json.dumps(reply)) is reusable
+    assert latest_monitor_metric_query(f"exec-batch-{successes}", "75") is None
+    assert "batch" not in unrelated["data"]
+    assert openapi_result_success(json.dumps(unrelated)) is True
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_batch_forecast_cache_uses_only_complete_read_with_series(complete):
+    _row()
+    ids = ["east,1", "west"]
+    rows = [{"instance_id": pk, "result": True, "series": [{"points": [{"timestamp": 100, "value": 1}]}]} for pk in ids]
+    if not complete:
+        rows[1] = {"instance_id": ids[1], "result": False, "message": "unavailable"}
+    body = {"result": True, "data": {"metric_id": 76, "items": rows}}
+    execution = f"exec-forecast-{complete}"
+    config = {"configurable": {"caller_identity": dict(_CALLER), "execution_id": execution}}
+    with patch("apps.opspilot.metis.llm.tools.openapi_http.send_gateway_request", return_value=(200, json.dumps(body))):
+        invoke_openapi_http("GET", "monitor/metrics/range", {"metric_id": 76, "instance_ids": ids}, None, config)
+
+    entry = latest_monitor_metric_query(execution, "76")
+    if complete:
+        assert entry["instance_ids"] == ids
+        assert len(entry["payload"]["series"]) == 2
+    else:
+        assert entry is None

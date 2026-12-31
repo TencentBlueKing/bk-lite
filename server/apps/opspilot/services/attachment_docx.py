@@ -25,7 +25,7 @@ def render_docx(content: str, title: str, *, genre: str = "business_report") -> 
     kind = theme.document_genre(genre)
     document = Document()
     _prepare_docx(document, title)
-    cover, body = theme.document_front(content, title, kind)
+    cover, body = theme.document_front(content, title, kind, page_breaks=True)
     if kind.toc:
         _add_docx_cover(document, title, cover, kind)
         toc_section = document.add_section(WD_SECTION.NEW_PAGE)
@@ -323,6 +323,8 @@ def _add_docx_block(document, block, genre: theme.DocumentGenre, *, callout: boo
         paragraph._p.get_or_add_pPr().append(_word_element("shd", val="clear", fill=theme.CODE_FILL))
         if callout:
             _shade_callout(paragraph)
+    elif kind == "page_break":
+        document.add_page_break()
     elif kind == "hr":
         _mark_edge(document.add_paragraph(), edge="bottom", size="6", space="1", color=theme.LINE)
     elif kind == "table":
@@ -365,7 +367,10 @@ def _add_docx_table(document, header, rows) -> None:
     table = document.add_table(rows=1 + len(rows), cols=len(weights))
     table.autofit = False
     total_weight = sum(weights) or 1
-    widths = [_USABLE_MM * weight / total_weight for weight in weights]
+    # 每列先留出四个汉字与单元格边距，再按内容分配余下宽度。
+    minimum = min(18, _USABLE_MM / len(weights))
+    available = _USABLE_MM - minimum * len(weights)
+    widths = [minimum + available * weight / total_weight for weight in weights]
     _set_docx_table_borders(table)
     _write_docx_row(table.rows[0], header, header=True)
     for row_index, row in enumerate(rows, start=1):

@@ -8,7 +8,7 @@ import React, {
 } from 'react';
 import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Empty, Spin } from 'antd';
+import { Empty, Spin, Tooltip } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type {
   GridItemHTMLElement,
@@ -268,7 +268,7 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
         <div
           ref={cardRef}
           data-merge-highlight={highlighted ? 'true' : 'false'}
-          className="widget group relative rounded-lg overflow-hidden p-3 flex h-full flex-col"
+          className="widget group relative rounded-lg overflow-hidden p-3 flex h-full flex-col [@container_dashboard-widget_(height<10rem)]:py-1"
           style={{
             backgroundColor: chartTheme.panelBg,
             border: `1px solid ${highlighted ? 'var(--color-primary)' : chartTheme.panelBorderColor}`,
@@ -278,16 +278,24 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
           <div className="widget-header flex min-w-0 items-start gap-2">
             <div className="min-w-0 flex-1 overflow-hidden">
               <div className="flex min-w-0 items-center gap-2">
-                <h4 className="min-w-0 shrink truncate text-[14px] font-medium leading-5 text-(--color-text-2)">
-                  {title}
-                </h4>
+                <Tooltip title={description ? <>{title}<br />{description}</> : title} trigger={['hover', 'focus']}>
+                  <h4
+                    tabIndex={description ? 0 : undefined}
+                    className="min-w-0 shrink truncate text-[14px] font-medium leading-5 text-(--color-text-2)"
+                  >
+                    {title}
+                  </h4>
+                </Tooltip>
                 <div
                   ref={runtimeSlotRef}
                   className="no-drag min-w-0 flex-1 overflow-x-auto overflow-y-hidden py-px"
                 />
               </div>
-              {item.description?.trim() && (
-                <p className="mt-0.5 text-[11px] leading-4 text-(--color-text-3) wrap-break-word whitespace-normal">
+              {description && (
+                <p
+                  title={description}
+                  className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-(--color-text-3) wrap-break-word whitespace-normal [@container_dashboard-widget_(height<10rem)]:hidden"
+                >
                   {description}
                 </p>
               )}
@@ -611,7 +619,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
       itemId,
       () => document.createElement('div'),
     );
-    hostElement.className = 'h-full';
+    hostElement.className = 'h-full @container-size/dashboard-widget';
     hostElement.dataset.widgetHost = itemId;
 
     contentElement.appendChild(hostElement);

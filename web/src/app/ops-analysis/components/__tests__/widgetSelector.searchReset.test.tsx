@@ -238,7 +238,7 @@ describe('ComponentSelector 搜索重开', () => {
     expect(nextPane.scrollTop).toBe(0);
   });
 
-  it('lists a source without chart types and does not open a component for it', async () => {
+  it('hides a source without chart types when adding a component, and still lists it for source picking', async () => {
     const chartless = {
       id: 9,
       name: 'CMDB 实例监控ID映射',
@@ -254,9 +254,8 @@ describe('ComponentSelector 搜索重开', () => {
       <ComponentSelector visible onCancel={vi.fn()} onOpenConfig={onOpenConfig} />,
     );
 
-    await screen.findByText('CMDB 实例监控ID映射');
-    await user.click(screen.getByText('CMDB 实例监控ID映射'));
-    expect(onOpenConfig).not.toHaveBeenCalled();
+    await screen.findByText('云区域资源分布');
+    expect(screen.queryByText('CMDB 实例监控ID映射')).toBeNull();
 
     await user.click(screen.getByText('云区域资源分布'));
     expect(onOpenConfig).toHaveBeenCalledTimes(1);
@@ -269,6 +268,7 @@ describe('ComponentSelector 搜索重开', () => {
         onPickSource={onPickSource}
       />,
     );
+    await screen.findByText('CMDB 实例监控ID映射');
     await user.click(screen.getByText('CMDB 实例监控ID映射'));
     expect(onPickSource).toHaveBeenCalledWith(expect.objectContaining({ id: 9, chart_type: [] }));
     expect(onOpenConfig).toHaveBeenCalledTimes(1);

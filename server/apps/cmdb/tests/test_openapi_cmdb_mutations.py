@@ -329,6 +329,18 @@ def test_api_tenant_can_list_own_instance_associations(tenants, catalog):
     assert response.json()["data"][0]["inst_list"][0]["inst_uuid"] == TEAM_A2_UUID
 
 
+def test_association_catalog_distinguishes_direct_groups_from_topology(tenants, catalog):
+    from apps.core.openapi.registry import default_registry
+
+    query = {"model_id": "host", "inst_uuid": TEAM_A_UUID, "page": 1}
+    page = APIClient().get(ASSOCIATIONS_URL, query, **auth(tenants.a.token)).json()["data"]
+    assert page["count"] == 1 and page["items"][0]["inst_list"][0]["inst_uuid"] == TEAM_A2_UUID
+    direct = default_registry.find("cmdb", "instance-associations", "GET").summary
+    assert "直接" in direct and "inst_list" in direct and "组数" in direct
+    topology = default_registry.find("cmdb", "topo/lite", "GET").summary
+    assert "depth" in topology and "可见" in topology
+
+
 def test_api_tenant_cannot_list_other_org_instance_associations(tenants, catalog):
     response = APIClient().get(
         ASSOCIATIONS_URL,

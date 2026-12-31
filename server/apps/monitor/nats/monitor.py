@@ -331,9 +331,7 @@ def _create_monitor_policy_payload(data: dict, operator: str = "api", domain: st
     serializer.is_valid(raise_exception=True)
     policy = serializer.save()
 
-    policy_lifecycle.initialize_policy(
-        policy.id, payload.get("schedule"), payload.get("organizations", []), enable_alerts=policy.enable_alerts
-    )
+    policy_lifecycle.initialize_policy(policy.id, payload.get("schedule"), payload.get("organizations", []), enable_alerts=policy.enable_alerts)
     return policy, MonitorPolicySerializer(policy).data
 
 
@@ -613,6 +611,7 @@ def _get_authorized_monitor_instances(
     *,
     monitor_object_type_id: str | None = None,
     monitor_object_names=None,
+    candidate_ids=None,
 ):
     instance_permissions, cur_team, error = _get_global_monitor_instance_permissions(
         user_info,
@@ -626,6 +625,8 @@ def _get_authorized_monitor_instances(
         is_active=True,
         monitorinstanceorganization__organization__in=list(scope_ids),
     )
+    if candidate_ids is not None:
+        instance_queryset = instance_queryset.filter(id__in=candidate_ids)
     if monitor_obj_id:
         instance_queryset = instance_queryset.filter(monitor_object_id=monitor_obj_id)
     if requested_ids:
@@ -987,21 +988,7 @@ def _metric_visible_to_caller(metric, user_info) -> str | None:
     return "指标不存在或无权访问"
 
 
-@nats_client.register
-def list_metric_dimensions(metric_id=None, user_info=None, **kwargs):
-    """所选指标上声明的维度，供条件过滤选字段。值由用户填写。"""
-    del kwargs
-    if metric_id in (None, ""):
-        _user, _team, _children, _scope_ids, _superuser, scope_error = _get_nats_actor_scope(user_info or {})
-        if scope_error:
-            return {"result": False, "data": [], "message": scope_error.get("message") or "无权限"}
-        return {"result": True, "data": [], "message": ""}
-    metric = Metric.objects.filter(id=metric_id).first()
-    if metric is None:
-        return {"result": False, "data": [], "message": "指标不存在"}
-    denied = _metric_visible_to_caller(metric, user_info)
-    if denied:
-        return {"result": False, "data": [], "message": denied}
+def _dimension_rows(metric, allowed_names=None):
     rows = []
     for item in metric.dimensions or []:
         if isinstance(item, dict):
@@ -1012,8 +999,98 @@ def list_metric_dimensions(metric_id=None, user_info=None, **kwargs):
             label = name
         if not name:
             continue
+        if allowed_names is not None and name not in allowed_names:
+            continue
         rows.append({"name": name, "label": label, "value_type": "string"})
+    return rows
+
+
+@nats_client.register
+def list_metric_dimensions(metric_id=None, user_info=None, **kwargs):
+    """所选指标上声明的维度，供条件过滤选字段。值由用户填写。"""
+    instance_ids = kwargs.get("instance_ids")
+    monitor_object_id = kwargs.get("monitor_object_id")
+    from apps.monitor.services.metric_name_collapse import (
+        MetricNameCollapseError,
+        authorize_instances,
+        load_requested_metrics,
+        parse_metric_ids,
+        plugin_ids_by_instance,
+        resolve_metrics_by_instance,
+        shared_dimension_names,
+    )
+
+    try:
+        requested_ids = parse_metric_ids(metric_id)
+    except MetricNameCollapseError as exc:
+        return {"result": False, "data": [], "message": exc.message}
+    if not requested_ids:
+        _user, _team, _children, _scope_ids, _superuser, scope_error = _get_nats_actor_scope(user_info or {})
+        if scope_error:
+            return {"result": False, "data": [], "message": scope_error.get("message") or "无权限"}
+        return {"result": True, "data": [], "message": ""}
+    try:
+        requested_metrics = load_requested_metrics(requested_ids, monitor_object_id)
+    except MetricNameCollapseError as exc:
+        message = "指标不存在" if exc.message == "监控对象或指标不存在" and len(requested_ids) == 1 else exc.message
+        return {"result": False, "data": [], "message": message}
+    for metric in requested_metrics:
+        denied = _metric_visible_to_caller(metric, user_info)
+        if denied:
+            return {"result": False, "data": [], "message": denied}
+    if instance_ids in (None, "", []) and len(requested_metrics) == 1:
+        return {"result": True, "data": _dimension_rows(requested_metrics[0]), "message": ""}
+
+    try:
+        if instance_ids in (None, "", []):
+            hit_metrics = list(requested_metrics)
+        else:
+            monitor_object, authorized_ids = authorize_instances(
+                user_info,
+                monitor_object_id or requested_metrics[0].monitor_object_id,
+                instance_ids,
+            )
+            locale = (user_info or {}).get("locale") or "en"
+            plugin_map = plugin_ids_by_instance(monitor_object, authorized_ids, locale=locale)
+            hit_metrics = []
+            seen = set()
+            for metric in requested_metrics:
+                resolved = resolve_metrics_by_instance(
+                    monitor_object,
+                    metric.name,
+                    authorized_ids,
+                    locale=locale,
+                    plugin_map=plugin_map,
+                )
+                for metrics in resolved.values():
+                    for item in metrics:
+                        if item.id in seen:
+                            continue
+                        seen.add(item.id)
+                        hit_metrics.append(item)
+    except MetricNameCollapseError as exc:
+        return {"result": False, "data": [], "message": exc.message}
+
+    if not hit_metrics:
+        return {"result": True, "data": [], "message": ""}
+    allowed = shared_dimension_names(hit_metrics)
+    labels = {}
+    for item in hit_metrics:
+        for row in _dimension_rows(item):
+            labels.setdefault(row["name"], row)
+    rows = [labels[name] for name in _metric_dimension_order(hit_metrics[0], allowed)]
     return {"result": True, "data": rows, "message": ""}
+
+
+def _metric_dimension_order(metric, allowed_names):
+    ordered = []
+    for row in _dimension_rows(metric):
+        if row["name"] in allowed_names and row["name"] not in ordered:
+            ordered.append(row["name"])
+    for name in allowed_names:
+        if name not in ordered:
+            ordered.append(name)
+    return ordered
 
 
 _MONITOR_METRICS_COMPACT_FIELDS = ("id", "option_label", "name", "display_name", "unit")
@@ -1053,8 +1130,32 @@ def monitor_metrics(monitor_obj_id: str, *args, **kwargs):
                 result.get("unit") or "",
                 enum_translations=lan.get(f"{lan_key}.enum"),
             )
-    if _monitor_metrics_compact_enabled(kwargs.get("compact")):
-        results = [{field: result.get(field) for field in _MONITOR_METRICS_COMPACT_FIELDS} for result in results]
+    if not _monitor_metrics_compact_enabled(kwargs.get("compact")):
+        return {"result": True, "data": results, "message": ""}
+
+    from apps.monitor.services.metric_name_collapse import (
+        MetricNameCollapseError,
+        authorize_instances,
+        collapse_metric_rows,
+        normalize_instance_ids,
+        plugin_ids_by_instance,
+    )
+
+    try:
+        selected_ids = normalize_instance_ids(kwargs.get("instance_ids"))
+    except MetricNameCollapseError as exc:
+        return {"result": False, "data": [], "message": exc.message}
+    if not selected_ids:
+        return {"result": True, "data": [], "message": ""}
+    try:
+        monitor_obj, authorized_ids = authorize_instances(user_info, monitor_obj.id, selected_ids)
+    except MetricNameCollapseError as exc:
+        return {"result": False, "data": [], "message": exc.message}
+    plugin_map = plugin_ids_by_instance(monitor_obj, authorized_ids, locale=locale)
+    plugin_ids = set().union(*plugin_map.values()) if plugin_map else set()
+    results = collapse_metric_rows(results, plugin_ids, locale)
+    compact_fields = _MONITOR_METRICS_COMPACT_FIELDS + ("legacy_ids",)
+    results = [{field: result.get(field) for field in compact_fields} for result in results]
     return {"result": True, "data": results, "message": ""}
 
 
@@ -1595,15 +1696,23 @@ def monitor_instance_metrics(query_data: dict, *args, **kwargs):
     }
 
 
+def _active_at_window_end(alert: MonitorAlert, window_end, observed: bool) -> bool | None:
+    if not observed:
+        return None
+    if alert.end_event_time is not None:
+        return alert.end_event_time > window_end
+    return True if alert.status == "new" else None
+
+
 @nats_client.register
 def query_monitor_alert_segments(query_data: dict, *args, **kwargs):
     query_data = _normalize_monitor_query_data(query_data)
-    required_fields = ["monitor_obj_id", "start", "end"]
+    across_objects = query_data.get("scope") == "all_authorized" and "monitor_obj_id" not in query_data
+    required_fields = ["start", "end"] if across_objects else ["monitor_obj_id", "start", "end"]
     for field in required_fields:
         if field not in query_data:
             return {"result": False, "data": [], "message": f"缺少必要参数: {field}"}
 
-    monitor_obj_id = str(query_data["monitor_obj_id"])
     user_info = kwargs.get("user_info", {})
 
     try:
@@ -1634,19 +1743,35 @@ def query_monitor_alert_segments(query_data: dict, *args, **kwargs):
     if scope_error:
         return scope_error
 
-    permission, error = _get_monitor_instance_permission(monitor_obj_id, user_info)
-    if error:
-        return error
+    candidates = MonitorAlert.objects.filter(Q(start_event_time__lte=end_dt) | Q(start_event_time__isnull=True, created_at__lte=end_dt))
+    candidates = candidates.filter(Q(end_event_time__gte=start_dt) | Q(end_event_time__isnull=True, updated_at__gte=start_dt))
+    if across_objects:
+        scope = {"scope": "all_authorized"}
+        authorized_map, error = _get_authorized_monitor_instances(
+            user_info,
+            scope_ids,
+            requested_ids=instance_ids or None,
+            candidate_ids=None if instance_ids else candidates.values("monitor_instance_id"),
+        )
+        if error:
+            return error
+    else:
+        monitor_obj_id = str(query_data["monitor_obj_id"])
+        permission, error = _get_monitor_instance_permission(monitor_obj_id, user_info)
+        if error:
+            return error
 
-    authorized_qs = _get_authorized_instance_queryset(
-        permission,
-        scope_ids,
-    ).filter(monitor_object_id=monitor_obj_id, is_deleted=False, is_active=True)
-    authorized_map = {str(instance.id): instance for instance in authorized_qs}
+        obj = MonitorObject.objects.filter(id=monitor_obj_id, is_visible=True).values("id", "name").first()
+        scope = {"query_scope": {"monitor_object_id": obj["id"], "monitor_object_name": obj["name"]}} if obj else {}
+        authorized_qs = _get_authorized_instance_queryset(
+            permission,
+            scope_ids,
+        ).filter(monitor_object_id=monitor_obj_id, is_deleted=False, is_active=True)
+        authorized_map = {str(instance.id): instance for instance in authorized_qs}
     if not authorized_map:
         return {
             "result": True,
-            "data": _paginate_items([], page, page_size),
+            "data": {**_paginate_items([], page, page_size), **scope},
             "message": "",
         }
 
@@ -1663,12 +1788,10 @@ def query_monitor_alert_segments(query_data: dict, *args, **kwargs):
         return policy_error
 
     queryset = _filter_nats_visible_alerts(
-        MonitorAlert.objects.filter(monitor_instance_id__in=authorized_instance_ids),
+        candidates.filter(monitor_instance_id__in=authorized_instance_ids),
         scope_ids,
         accessible_policy_qs,
     )
-    queryset = queryset.filter(Q(start_event_time__lte=end_dt) | Q(start_event_time__isnull=True, created_at__lte=end_dt))
-    queryset = queryset.filter(Q(end_event_time__gte=start_dt) | Q(end_event_time__isnull=True, updated_at__gte=start_dt))
 
     if status_values:
         queryset = queryset.filter(status__in=status_values)
@@ -1681,10 +1804,19 @@ def query_monitor_alert_segments(query_data: dict, *args, **kwargs):
     total_count = ordered_queryset.count()
     start = min(total_count, (page - 1) * page_size)
     end = start + page_size
-    items = [_build_monitor_alert_segment(alert) for alert in ordered_queryset[start:end]]
+    window_end = timezone.make_aware(end_dt, timezone.get_default_timezone()) if timezone.is_naive(end_dt) else end_dt
+    observed = window_end <= timezone.now()
+    items = []
+    for alert in ordered_queryset[start:end]:
+        item = _build_monitor_alert_segment(alert)
+        item["active_at_window_end"] = _active_at_window_end(alert, window_end, observed)
+        if across_objects:
+            item["monitor_obj_id"] = str(authorized_map[str(item["monitor_instance_id"])].monitor_object_id)
+        items.append(item)
     return {
         "result": True,
         "data": {
+            **scope,
             "count": total_count,
             "page": page,
             "page_size": page_size,

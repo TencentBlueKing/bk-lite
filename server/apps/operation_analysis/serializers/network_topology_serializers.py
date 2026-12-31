@@ -21,10 +21,12 @@ from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from rest_framework import serializers
 
+from apps.core.utils.serializers import AuthSerializer
 from apps.operation_analysis.models.models import NetworkTopology
 from apps.operation_analysis.serializers.directory_serializers import (
     CanvasRefreshIntervalSerializerMixin,
     DirectoryChainVisibilityMixin,
+    GroupsAuthPermissionMixin,
     with_canvas_refresh_interval_kwargs,
 )
 from apps.operation_analysis.services.user_messages import oa_message
@@ -75,7 +77,8 @@ def decrypt_token(cipher: str) -> str:
 class NetworkTopologySerializer(
     CanvasRefreshIntervalSerializerMixin,
     DirectoryChainVisibilityMixin,
-    serializers.ModelSerializer,
+    GroupsAuthPermissionMixin,
+    AuthSerializer,
 ):
     """Read/write representation of :class:`NetworkTopology`.
 
@@ -85,6 +88,8 @@ class NetworkTopologySerializer(
     里会被 ``GroupPermissionMixin.apply_group_filter`` 过滤掉,目录树就
     看不到新画布。
     """
+
+    permission_key = "directory.networkTopology"
 
     token = serializers.CharField(
         write_only=True,
@@ -129,6 +134,7 @@ class NetworkTopologySerializer(
             "updated_at",
             "created_by",
             "updated_by",
+            "permissions",
         )
         read_only_fields = ("id", "created_at", "updated_at")
         extra_kwargs = with_canvas_refresh_interval_kwargs(

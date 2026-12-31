@@ -10,7 +10,7 @@ from apps.job_mgmt.constants import ExecutionStatus, ScriptType, TargetSource
 from apps.job_mgmt.models import JobExecution
 from apps.job_mgmt.services.builtin_script_vars import render_builtin_script_vars, resolve_builtin_script_var_values
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
-from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService, call_target_executor
+from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService, call_target_executor, run_in_pool_thread
 from apps.job_mgmt.services.execution_stream_service import (
     JOB_LOG_MAX_AGE_SECONDS,
     JOB_LOG_MAX_BYTES,
@@ -153,6 +153,7 @@ class ScriptExecutionRunner(ExecutionTaskBaseService):
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
                 futures = {
                     pool.submit(
+                        run_in_pool_thread,
                         self.execute_script_on_target,
                         t,
                         execution.target_source,

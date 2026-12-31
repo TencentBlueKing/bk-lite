@@ -96,7 +96,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["wisi"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["device_fan"]
@@ -124,7 +124,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["wisi"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["psu"]
@@ -201,4 +201,4 @@ def apply(metric):
     return results
 '''
     [processors.starlark.tagpass]
-        brand = ["wisi"]
+        instance_id = ["{{ instance_id }}"]

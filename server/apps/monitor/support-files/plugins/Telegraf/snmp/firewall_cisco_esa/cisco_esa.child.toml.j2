@@ -117,7 +117,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["cisco_esa"]
+        instance_id = ["{{ instance_id }}"]
 # 电源：healthy(2)→1，notInstalled(1)/noAC(3)/faulty(4)→2，MIB 未定义值丢弃
 [[processors.starlark]]
     namepass = ["device_psu"]
@@ -141,7 +141,7 @@ def apply(metric):
     return None
 '''
     [processors.starlark.tagpass]
-        brand = ["cisco_esa"]
+        instance_id = ["{{ instance_id }}"]
 # 温度：仅保留 -40..125 ℃，哨兵与越界整行丢弃
 [[processors.starlark]]
     namepass = ["device_temperature"]
@@ -167,7 +167,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["cisco_esa"]
+        instance_id = ["{{ instance_id }}"]
 # 风扇转速：<0、>30000 或哨兵整行丢弃
 [[processors.starlark]]
     namepass = ["device_fan"]
@@ -185,4 +185,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["cisco_esa"]
+        instance_id = ["{{ instance_id }}"]

@@ -86,6 +86,9 @@ const COMMUNITY_OBJECT_CONFIG_LOADERS: Record<string, ObjectConfigLoader> = {
       (m) => m.useDockerContainerConfig
     ),
   CVM: () => import('./objects/tencentCloud/cvm').then((m) => m.useCvmConfig),
+  DCG: () => import('./objects/tencentCloud/dcg').then((m) => m.useDcgConfig),
+  CLB: () => import('./objects/tencentCloud/clb').then((m) => m.useClbConfig),
+  COS: () => import('./objects/tencentCloud/cos').then((m) => m.useCosConfig),
   DataStorage: () =>
     import('./objects/vmWare/dataStorage').then((m) => m.useDataStorageConfig),
   ESXI: () => import('./objects/vmWare/esxi').then((m) => m.useEsxiConfig),

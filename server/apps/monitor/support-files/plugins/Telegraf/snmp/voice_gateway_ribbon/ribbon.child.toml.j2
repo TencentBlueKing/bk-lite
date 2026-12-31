@@ -119,6 +119,9 @@ def apply(metric):
     return metric
 '''
 
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]
+
 # Fan speed is a DisplayString RPM reading; keep the leading integer.
 [[processors.starlark]]
     namepass = ["device_fan"]
@@ -142,9 +145,16 @@ def apply(metric):
     return metric
 '''
 
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]
+
 # Disk status: online(1) → 1 healthy; missing/failed/unknown/other → 2 fault.
 [[processors.enum]]
     namepass = ["device_disk"]
+
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
+
     [[processors.enum.mapping]]
         field = "state"
         default = 2

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import hashlib
+import json
 import re
 import uuid
 from pathlib import Path
@@ -16,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from apps.opspilot.metis.llm.chain.skill_sandbox import SkillSandboxMixin
 from apps.opspilot.services.ppt_master_runtime import discard_ppt_run, execution_guidance
 from apps.opspilot.services.python_sandbox.result_backend import RESULT_PATH
-from apps.opspilot.services.python_sandbox.runtime import PythonSandbox
+from apps.opspilot.services.python_sandbox.runtime import PythonSandbox, SandboxUnavailable
 from apps.opspilot.services.python_sandbox.skill_backend import LocalSkillBackend
 from apps.opspilot.services.python_sandbox.virtual_paths import to_virtual_path
 from apps.opspilot.services.skill_executor.shell_guard import prepare_execute_command, validate_command
@@ -42,7 +43,7 @@ SANDBOX_GUIDANCE = (
     '若无 pip，用 uv pip install --target "$PIP_TARGET"。不要使用 --user 或改装 Server 全局环境。'
     "Node CLI 用 npm install -g，安装目录为本轮 .local，bin 已在 PATH。"
     "Python 默认超时 60 秒，Shell/技能默认 120 秒，输出最多 64 KiB。"
-    "本轮结束会清理目录，文件生成后必须通过 generate_attachment_file 的 sandbox_path 保存附件。"
+    "本轮结束会清理目录。工作区写入仅供本轮使用。要交付现有成品，向 generate_attachment_file 传 sandbox_path。"
 )
 
 
@@ -128,7 +129,7 @@ class Workspace(SkillSandboxMixin):
         self._ppt_request = None
         self._config = None
         self._saved: set[str] = set()
-        self._attachments = False
+        self._attachments: dict[str, str] = {}
 
     @classmethod
     async def for_request(cls, request, config):
@@ -154,7 +155,7 @@ class Workspace(SkillSandboxMixin):
         work = cls(PythonSandbox(attachments=attachments, **profile))
         context.update(python_sandbox=work.sandbox, sandbox_has_attachments=bool(attachments))
         work._config = config
-        work._attachments = bool(attachments)
+        work._attachments = {item["id"]: item["name"] for item in attachments}
         try:
             packages = await sync_to_async(work._resolve_skill_packages)(request)
             instructions = [ATTACHMENT_README] if attachments else []
@@ -175,6 +176,13 @@ class Workspace(SkillSandboxMixin):
             await asyncio.to_thread(work.sandbox.close)
             await asyncio.to_thread(discard_ppt_run, request)
             raise
+
+    def document_input(self, request, message):
+        from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, document_references
+
+        if not self._attachments:
+            return message
+        return document_references(request.extra_config[ATTACHMENT_GRANT_KEY], message, self._attachments)
 
     async def close(self, *, publish=True):
         try:
@@ -204,23 +212,55 @@ class Workspace(SkillSandboxMixin):
         path = self._result_file(call_id)
         return path if path in self._saved else None
 
-    def offload(self, call_id, content, token_limit):
+    @staticmethod
+    def _query_page(text):
+        if '"records_path"' not in text:
+            return None
+        page = json.loads(text)
+        path = page.get("coverage", {}).get("records_path")
+        if not path:
+            return None
+        rows = page
+        for key in path.split("."):
+            rows = rows[key]
+        return page, rows
+
+    def offload(self, call_id, content, token_limit, *, query=False):
         if isinstance(content, list):
             text = "\n".join(block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text")
         elif isinstance(content, str):
             text = content
         else:
             return content
-        if len(text) <= token_limit * 4:
+        page = self._query_page(text) if query and isinstance(content, str) else None
+        inline = len(text) <= token_limit * 4
+        if inline and page is None:
             return content
         path = self._result_file(call_id)
         if path in self._saved:
             raise ValueError("本轮工具结果已保存，禁止覆盖")
-        self.sandbox.write_workspace_file(path, text.encode("utf-8"))
+        try:
+            self.sandbox.write_workspace_file(path, text.encode("utf-8"))
+        except (SandboxUnavailable, OSError, ValueError):
+            if inline:
+                return content
+            raise
         self._saved.add(path)
+        if page is not None:
+            payload, rows = page
+            ref = Path(path).name
+            payload["coverage"]["page_ref"] = ref
+            if inline:
+                return json.dumps(payload, ensure_ascii=False)
+            preview = json.dumps({"coverage": payload["coverage"], "sample": rows[:1]}, ensure_ascii=False)[:512]
+            return (
+                f"完整结果 {len(text)} 字符，可用 read_file 或 grep 读取 {path}，Python 相对路径 `{path.lstrip('/')}`。"
+                f"python_execute_direct 可用 query_rows('{ref}', ...) 合并所选页原始记录后统一统计。以下仅预览。\n{preview}"
+            )
         notice = (
             f"Tool result too large, the result of this tool call was saved in the filesystem at this path: {path}\n"
-            f"用 read_file 分段读取，或 grep 搜索。\n{text[:512]}"
+            f"完整结果共 {len(text)} 字符，文件工具用上方路径 read_file 分段读取或 grep 搜索。"
+            f"Python 或 Shell 用相对路径 `{path.lstrip('/')}`。以下仅预览开头 {len(text[:512])} 字符。\n{text[:512]}"
         )
         if isinstance(content, str):
             return notice

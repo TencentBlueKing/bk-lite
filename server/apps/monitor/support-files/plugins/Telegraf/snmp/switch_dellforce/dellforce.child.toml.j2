@@ -145,7 +145,7 @@
 # 待现网核验：仅作用于本品牌(tagpass brand=dellforce)。up(1)/absent(3 空槽)→1；其余(2 down)→2。
 [[processors.enum]]
     [processors.enum.tagpass]
-        brand = ["dellforce"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "device_fan_state"
         dest = "device_fan_state"
@@ -209,4 +209,4 @@ def apply(metric):
     return None
 '''
     [processors.starlark.tagpass]
-        brand = ["dellforce"]
+        instance_id = ["{{ instance_id }}"]

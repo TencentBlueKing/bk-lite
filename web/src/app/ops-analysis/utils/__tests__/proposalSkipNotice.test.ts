@@ -55,7 +55,7 @@ test('an illegal upstream uses the editor sentence and names the filter or param
   );
   assert.equal(
     sentence({ i: 'port_id__string', name: '端口', reason: 'query-depth', kept: true, path: '机房 → 设备 → 机架 → 端口' }),
-    '端口 (port_id__string) 查询入参依赖超过 3 级：机房 → 设备 → 机架 → 端口，没有改上这条上游。',
+    '端口 (port_id__string) 查询入参依赖超过 4 级：机房 → 设备 → 机架 → 端口，没有改上这条上游。',
   );
   assert.equal(sentence({
     i: 'device_id__string',

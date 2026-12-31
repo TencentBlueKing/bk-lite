@@ -1,6 +1,6 @@
 """CMDB FalkorDB 客户端覆盖测试（fake 底层 graph，不连真实服务）。
 
-对照 specs/capabilities/legacy-prd-cmdb-搜索.md：CQL 构建、属性转义/序列化、查询结果格式化、校验逻辑。
+CQL 构建、属性转义/序列化、查询结果格式化、校验逻辑。
 """
 
 import json
@@ -790,6 +790,27 @@ def test_query_entity_with_pagination_and_permission():
     assert count == 5
     assert res[0]["inst_name"] == "h1"
     assert ", ID(n) ASC SKIP 0 LIMIT 10" in c._graph.last_query
+
+
+def test_query_entity_applies_permission_by_model():
+    c = _client(_entity_result([FakeNode(1, ["instance"], {"inst_name": "h1", "model_id": "host"})]))
+    c.query_entity(
+        label="instance",
+        params=[{"field": "tag", "type": "list[]", "value": ["数据中心:金融云"]}],
+        format_permission_dict={},
+        format_permission_by_model={
+            "host": {4: [{"field": "inst_name", "type": "str[]", "value": ["h1"]}]},
+            "mysql": {4: [{"field": "inst_name", "type": "str[]", "value": ["db1"]}]},
+        },
+        fallback_format_permission_dict={4: []},
+    )
+    query = c._graph.last_query
+    params = c._graph.last_params or {}
+    assert "model_id" in query
+    assert "host" in str(params.values()) or "host" in query
+    assert "mysql" in str(params.values()) or "mysql" in query
+    assert "h1" in str(params.values()) or "h1" in query
+    assert "db1" in str(params.values()) or "db1" in query
 
 
 def test_query_entity_by_inst_names():

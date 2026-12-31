@@ -5,7 +5,7 @@ path 重复）在注册时（即 Django AppConfig.ready 的 import 阶段）抛
 ImproperlyConfigured，阻断启动——契约错误属代码缺陷，不适用「非关键资源
 不阻断启动」的豁免。
 
-契约来源：specs/changes/openapi-unified-gateway/design.md 3.1 / 3.4。
+契约来源：docs/openapi-gateway/openapi-gateway.md。
 """
 
 import inspect

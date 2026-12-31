@@ -1,21 +1,31 @@
 import type { FilterBindings, UnifiedFilterDefinition } from '../types/dashBoard';
 import type { ParamItem } from '../types/dataSource';
+import { catalogOptionDeps, prefersCatalogOptionDeps } from './catalogOptionDeps';
 import { collectUnifiedFilterQueryIssues } from './optionsQueryParamRefs';
 import { linkedFilter } from './requiredParams';
 import { matchFilterDefinitionForParam } from './scanUnifiedFilterParams';
 import { getBindableFilterParams, getFilterDefinitionId } from './widgetDataTransform';
 
-export const applyParamInputOverrides = (catalog: ParamItem[], overrides?: ParamItem[]) =>
+export { catalogOptionDeps, prefersCatalogOptionDeps };
+
+export const applyParamInputOverrides = (
+  catalog: ParamItem[],
+  overrides?: ParamItem[],
+  options?: { preferCatalogOptionDeps?: boolean },
+) =>
   catalog.map((param) => {
     const override = overrides?.find((item) => item.name === param.name);
     if (!override?.inputConfig) return param;
-    if (param.filterType !== 'filter') return { ...param, inputConfig: override.inputConfig };
+    const inputConfig = options?.preferCatalogOptionDeps
+      ? catalogOptionDeps(param.inputConfig, override.inputConfig)
+      : override.inputConfig;
+    if (param.filterType !== 'filter') return { ...param, inputConfig };
     if (!override.filterInputCustomized || param.type !== 'string') return param;
     return {
       ...param,
       options: undefined,
       inputMode: undefined,
-      inputConfig: override.inputConfig,
+      inputConfig,
       filterInputCustomized: true,
     };
   });

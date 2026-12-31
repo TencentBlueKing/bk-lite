@@ -138,6 +138,7 @@ def test_retry_same_snapshot_and_validate_model_evidence(history, django_capture
         client = build.return_value
         client.invoke.return_value = SimpleNamespace(content=json.dumps([finding]))
         run_history_analysis(*queue.call_args.args)
+        assert build.call_args.args[0].temperature is None
         messages = client.invoke.call_args.args[0]
         assert "English" in messages[0].content and "第二个对话" in messages[1].content
         assert late.content not in messages[1].content

@@ -1054,7 +1054,7 @@ const ProfessionalCollection: React.FC = () => {
 
           <PermissionWrapper
             requiredPermissions={['Execute']}
-            instPermissions={record.permission}
+            instPermissions={record.permissions ?? []}
           >
             <span className="inline-flex">
                 {actions.showCollectNow && record.model_id !== 'pc' ? (
@@ -1095,7 +1095,7 @@ const ProfessionalCollection: React.FC = () => {
           {inAccessCheckScope(record) && (
             <PermissionWrapper
               requiredPermissions={['Execute']}
-              instPermissions={record.permission}
+              instPermissions={record.permissions ?? []}
             >
               <Button
                 type="link"
@@ -1111,7 +1111,7 @@ const ProfessionalCollection: React.FC = () => {
           )}
           <PermissionWrapper
             requiredPermissions={['Edit']}
-            instPermissions={record.permission}
+            instPermissions={record.permissions ?? []}
           >
             <Button
               type="link"
@@ -1126,7 +1126,7 @@ const ProfessionalCollection: React.FC = () => {
           {/* 复制任务按钮 */}
           <PermissionWrapper
             requiredPermissions={['Edit']}
-            instPermissions={record.permission}
+            instPermissions={record.permissions ?? []}
           >
             <Button
               type="link"
@@ -1140,7 +1140,7 @@ const ProfessionalCollection: React.FC = () => {
           </PermissionWrapper>
           <PermissionWrapper
             requiredPermissions={['Delete']}
-            instPermissions={record.permission}
+            instPermissions={record.permissions ?? []}
           >
             <Button
               type="link"
@@ -1164,7 +1164,7 @@ const ProfessionalCollection: React.FC = () => {
       return (
         <PermissionWrapper
           requiredPermissions={['Edit']}
-          instPermissions={record.permission}
+          instPermissions={record.permissions ?? []}
         >
           <Tooltip title={taskEnabled ? t('Collection.table.collectionOpen') : t('Collection.table.collectionPaused')}>
             <Switch
@@ -1189,7 +1189,7 @@ const ProfessionalCollection: React.FC = () => {
       return (
         <PermissionWrapper
           requiredPermissions={['Execute']}
-          instPermissions={record.permission}
+          instPermissions={record.permissions ?? []}
         >
           <Button
             type="link"
@@ -1939,23 +1939,33 @@ const ProfessionalCollection: React.FC = () => {
             <div className="flex items-center gap-2">
               {!['k8s', 'k8s_cluster', 'pc'].includes(currentTask.model_id) &&
                 currentTask.task_type !== 'k8s' && (
-                <Button
-                  onClick={() => {
-                    handleCloseDetailDrawer();
-                    router.push(collectionRunHref(currentTask.id, collectionListHref(new URLSearchParams(searchParams.toString()))));
-                  }}
+                <PermissionWrapper
+                  requiredPermissions={['Execute']}
+                  instPermissions={currentTask.permissions ?? []}
                 >
-                  {t('Collection.immediateRun.open')}
-                </Button>
+                  <Button
+                    onClick={() => {
+                      handleCloseDetailDrawer();
+                      router.push(collectionRunHref(currentTask.id, collectionListHref(new URLSearchParams(searchParams.toString()))));
+                    }}
+                  >
+                    {t('Collection.immediateRun.open')}
+                  </Button>
+                </PermissionWrapper>
               )}
               {!['k8s', 'k8s_cluster', 'config_file', 'network_config_file', 'pc'].includes(currentTask.model_id) && (
-                <Button
-                  type="primary"
-                  loading={detailSyncingTaskId === currentTask.id}
-                  onClick={() => handleExecuteNow(currentTask)}
+                <PermissionWrapper
+                  requiredPermissions={['Execute']}
+                  instPermissions={currentTask.permissions ?? []}
                 >
-                  {t('Collection.table.sync')}
-                </Button>
+                  <Button
+                    type="primary"
+                    loading={detailSyncingTaskId === currentTask.id}
+                    onClick={() => handleExecuteNow(currentTask)}
+                  >
+                    {t('Collection.table.sync')}
+                  </Button>
+                </PermissionWrapper>
               )}
             </div>
           ) : null

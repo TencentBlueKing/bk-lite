@@ -1,10 +1,9 @@
 import { isMenuPathMatch, findMatchedMenuPath } from '@/utils/menuHelpers';
-import { getClientIdFromRoute, mapClientName } from '@/utils/route';
+import { getClientIdFromRoute, mapClientName, PORTAL_HOME_PATH } from '@/utils/route';
 import type { MenuItem } from '@/types/index';
 import {
   APP_TOP_NAV_CHIP_WIDTH_PX,
   APP_TOP_NAV_MORE_WIDTH_PX,
-  DEFAULT_CONSOLE_CHROME_LAYOUT,
   type ConsoleChromeLayout,
 } from './contract';
 
@@ -47,7 +46,7 @@ export const resolveEffectiveChromeLayout = (
   pathname: string | null | undefined,
 ): ConsoleChromeLayout => {
   if (isConsoleChromeException(pathname)) {
-    return DEFAULT_CONSOLE_CHROME_LAYOUT;
+    return 'classic';
   }
   return stored;
 };
@@ -271,6 +270,9 @@ export const resolveAppLandingHref = (
   }
   landingPath = landingPath.length > 1 ? landingPath.replace(/\/+$/, '') : landingPath || '/';
   const firstLeaf = findFirstMenuHrefUnderPrefix(menus, prefix);
+  if (prefix === '/opspilot' && !firstLeaf && menuTreeTouchesPrefix(menus, prefix)) {
+    return { mode: 'same-tab', href: PORTAL_HOME_PATH };
+  }
   if (landingPath === prefix) {
     return firstLeaf ? { mode: 'same-tab', href: firstLeaf } : target;
   }

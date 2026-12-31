@@ -114,6 +114,8 @@
 
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -123,6 +125,8 @@
 
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "fan1_state"
         default = 2
@@ -159,4 +163,4 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["4rf"]
+        instance_id = ["{{ instance_id }}"]

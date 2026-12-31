@@ -109,6 +109,8 @@
 # good(1)→1；bad(0)/notpresent(2)/未知→2
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -116,6 +118,8 @@
             "1" = 1
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -124,6 +128,8 @@
 # 故障切换：standby(3)/active(4) → 1（角色正常）；unknown/offline/forcedOffline → 2
 [[processors.enum]]
     namepass = ["snmp"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "failover_status"
         dest = "failover_ok"
@@ -134,6 +140,8 @@
 # 配置同步：syncing(1)/inSync(3)/standalone(6) → 1；其余 → 2。单机不算故障。
 [[processors.enum]]
     namepass = ["snmp"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "sync_status"
         dest = "sync_ok"

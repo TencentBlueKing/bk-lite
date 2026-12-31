@@ -165,8 +165,15 @@ export const resolveInitialMetricPluginId = ({
       (item) => String(item.value) === String(policyCollectType)
     );
     if (matched) return matched.value;
-    // 无效/过期 collect_type：禁止落到列表第一个，优先用 metric 反查。
-    return pickMetricFallback();
+    // 无效/过期 collect_type：多插件禁止落到列表第一个，优先用 metric 反查。
+    const fromMetric = pickMetricFallback();
+    if (fromMetric != null) return fromMetric;
+    // 组规则会写入插件 collect_type（如 exporter），对不上数字插件 id。
+    // 对象只有一个插件时，这个插件就是唯一候选。
+    if (pluginList.length === 1) {
+      return pluginList[0]?.value;
+    }
+    return undefined;
   }
   return pluginList[0]?.value;
 };
@@ -192,7 +199,11 @@ export const resolveEditFormCollectType = (
     );
     if (matched) return +matched.value;
     const fromMetric = pickMetricFallback();
-    return fromMetric === '' ? '' : fromMetric;
+    if (fromMetric !== '') return fromMetric;
+    if (pluginList.length === 1) {
+      return pluginList[0].value;
+    }
+    return '';
   }
   if (pluginList.length === 1) {
     return pluginList[0].value;

@@ -256,6 +256,126 @@ describe('application topology bands', () => {
   });
 });
 
+const SYSTEM_AND_SERVICE = [
+  { id: CENTER, name: '系统甲', model_id: 'system', app_topo_layer: 'system' },
+  { id: HOST, name: '订单服务', model_id: 'application', app_topo_layer: 'service' },
+];
+
+describe('application topology expand depth', () => {
+  it('keeps every band when depth is omitted or outside 1-5', () => {
+    [undefined, 0, 6, 1.5].forEach((depth) => {
+      const layout = buildApplicationTopologyLayout({
+        centerId: CENTER,
+        laneWidth: 900,
+        depth,
+        nodes: SYSTEM_AND_SERVICE,
+        links: [{ id: 'a', source: CENTER, target: HOST }],
+      });
+      expect(layout.bands.map((band) => band.key)).toEqual([
+        'root',
+        'service',
+        'host',
+        'appService',
+        'infrastructure',
+      ]);
+    });
+  });
+
+  it('hides empty bands beyond depth 1 and keeps system plus service', () => {
+    const layout = buildApplicationTopologyLayout({
+      centerId: CENTER,
+      laneWidth: 900,
+      depth: 1,
+      nodes: SYSTEM_AND_SERVICE,
+      links: [{ id: 'a', source: CENTER, target: HOST }],
+    });
+    expect(layout.bands.map((band) => band.key)).toEqual(['root', 'service']);
+    const last = layout.bands[layout.bands.length - 1];
+    expect(last.key).toBe('service');
+    expect(layout.height).toBe(last.top + last.height + 8);
+  });
+
+  it('hides empty appService and infrastructure beyond depth 2', () => {
+    const layout = buildApplicationTopologyLayout({
+      centerId: CENTER,
+      laneWidth: 900,
+      depth: 2,
+      nodes: [
+        ...SYSTEM_AND_SERVICE,
+        { id: CACHE, name: 'host-01', model_id: 'host', app_topo_layer: 'host' },
+      ],
+      links: [
+        { id: 'a', source: CENTER, target: HOST },
+        { id: 'b', source: HOST, target: CACHE },
+      ],
+    });
+    expect(layout.bands.map((band) => band.key)).toEqual(['root', 'service', 'host']);
+    const last = layout.bands[layout.bands.length - 1];
+    expect(last.key).toBe('host');
+    expect(layout.height).toBe(last.top + last.height + 8);
+  });
+
+  it('hides empty infrastructure beyond depth 3', () => {
+    const layout = buildApplicationTopologyLayout({
+      centerId: CENTER,
+      laneWidth: 900,
+      depth: 3,
+      nodes: [
+        ...SYSTEM_AND_SERVICE,
+        { id: CACHE, name: 'host-01', model_id: 'host', app_topo_layer: 'host' },
+        { id: HIDDEN, name: 'redis-01', model_id: 'redis', app_topo_layer: 'appService' },
+      ],
+      links: [],
+    });
+    expect(layout.bands.map((band) => band.key)).toEqual([
+      'root',
+      'service',
+      'host',
+      'appService',
+    ]);
+    const last = layout.bands[layout.bands.length - 1];
+    expect(last.key).toBe('appService');
+    expect(layout.height).toBe(last.top + last.height + 8);
+  });
+
+  it('shows all five bands at depth 4 and 5', () => {
+    [4, 5].forEach((depth) => {
+      const layout = buildApplicationTopologyLayout({
+        centerId: CENTER,
+        laneWidth: 900,
+        depth,
+        nodes: SYSTEM_AND_SERVICE,
+        links: [{ id: 'a', source: CENTER, target: HOST }],
+      });
+      expect(layout.bands.map((band) => band.key)).toEqual([
+        'root',
+        'service',
+        'host',
+        'appService',
+        'infrastructure',
+      ]);
+    });
+  });
+
+  it('keeps a deeper band that still has nodes after a cross-layer hop', () => {
+    const layout = buildApplicationTopologyLayout({
+      centerId: CENTER,
+      laneWidth: 900,
+      depth: 1,
+      nodes: [
+        ...SYSTEM_AND_SERVICE,
+        { id: CACHE, name: 'host-01', model_id: 'host', app_topo_layer: 'host' },
+      ],
+      links: [{ id: 'cross', source: CENTER, target: CACHE }],
+    });
+    expect(layout.bands.map((band) => band.key)).toEqual(['root', 'service', 'host']);
+    expect(layout.nodes.map((node) => node.id).sort()).toEqual([CACHE, CENTER, HOST].sort());
+    const last = layout.bands[layout.bands.length - 1];
+    expect(last.key).toBe('host');
+    expect(layout.height).toBe(last.top + last.height + 8);
+  });
+});
+
 describe('application topology hover', () => {
   const edges = [
     { id: 'system-service', sourceId: 'system', targetId: 'service' },

@@ -90,7 +90,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["fibrolan"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 电源 / 电源风扇：notInstalled(3) 空槽→1 保留行；电源 ok(2)→1、fail(3)→2、unknown(1)→3；
 # ---- 电源风扇 ok(3)→1、fail(4)/singleFail(5)→2、unknown(1)→3，输出为同索引的 device_fan；空槽不拆风扇，notApplicable 不输出。----
@@ -129,4 +129,4 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["fibrolan"]
+        instance_id = ["{{ instance_id }}"]

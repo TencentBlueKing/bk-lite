@@ -16,13 +16,14 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
 from apps.core.utils.projection import pick_attrs
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
-from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory, resolve_gateway_temperature
+from apps.opspilot.metis.llm.common.internal_output import completed_text, invoke_json, strict_format
+from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.models import LLMModel, LLMSkill, SkillPackage
 from apps.opspilot.services.github_skill_source import download_selected_github, find_github_url, load_public_github
@@ -892,7 +893,7 @@ def _match_github_candidate(text: str, candidates: list[str]) -> str:
 
 
 def suggest_entry_skill_name(*, path: str, excerpt: str, repo_title: str, model_id) -> str:
-    """按选中的那一个入口起标题。失败时返回空字符串，调用方不使用仓库标题。"""
+    """按选中入口起标题。输出不完整时沿用文件名，调用失败时返回空字符串。"""
     if not model_id:
         return ""
     try:
@@ -900,7 +901,8 @@ def suggest_entry_skill_name(*, path: str, excerpt: str, repo_title: str, model_
     except LLMModel.DoesNotExist:
         return ""
     vendor = model.vendor.vendor_type if model.vendor_id else ""
-    prompt = "下面是公开仓库里的一个功能，不是整个仓库。" "请只给这个功能起一个简短的技能标题，符合它实际做什么。" f"不要使用仓库标题「{repo_title}」，也不要解释。只返回标题本身。\n\n" f"文件：{path}\n\n{excerpt}"
+    prompt = "根据 JSON 中的入口路径和代码片段，给这个功能起一个简短的技能标题。只返回一行标题，不用仓库标题，不要解释。"
+    data = json.dumps({"path": path, "excerpt": excerpt, "repo_title": repo_title}, ensure_ascii=False)
     request = BasicLLMRequest(
         openai_api_base=model.openai_api_base,
         openai_api_key=model.openai_api_key,
@@ -909,21 +911,20 @@ def suggest_entry_skill_name(*, path: str, excerpt: str, repo_title: str, model_
         vendor_type=vendor,
         skip_ssl_verify=vendor_skips_ssl_verify(model),
         max_output_tokens=128,
-        temperature=resolve_gateway_temperature(model.model_name, 0, vendor),
     )
     try:
         client = LLMClientFactory.create_client(request, disable_stream=True, isolated=True, timeout=60, max_retries=0)
-        response = client.invoke([HumanMessage(content=prompt)])
+        response = client.invoke([SystemMessage(content=prompt), HumanMessage(content=data)])
     except Exception as exc:
         logger.exception(
             "event=conversation_skill_package_entry_named accepted=0 failed_stage=entry_name error_type=%s",
             type(exc).__name__,
         )
         return ""
-    content = getattr(response, "content", "")
-    if isinstance(content, list):
-        content = "".join(block if isinstance(block, str) else str(block.get("text") or "") for block in content if isinstance(block, (str, dict)))
-    return str(content or "")
+    try:
+        return completed_text(response)
+    except ValueError:
+        return PurePosixPath(path).name
 
 
 def _clean_title(text: str) -> str:
@@ -1340,7 +1341,10 @@ def _resolve_missing_modules(files: list[dict[str, str]], skill) -> tuple[list[d
     missing = _missing_module_names(files)
     if not missing:
         return files, "", ""
-    rewritten = _rewrite_unresolved_scripts(files, missing, skill)
+    try:
+        rewritten = _rewrite_unresolved_scripts(files, missing, skill)
+    except ValueError:
+        return files, "脚本改写没有完整返回，已保留原文件，请重试。", ""
     if not rewritten:
         logger.info(
             "event=conversation_skill_package_unresolved_rewrite skill_id=%s accepted=0 module_count=%s",
@@ -1375,14 +1379,15 @@ def _rewrite_unresolved_scripts(files: list[dict[str, str]], missing: list[str],
     except LLMModel.DoesNotExist:
         return None
     vendor = model.vendor.vendor_type if model.vendor_id else ""
-    scripts = [item for item in files if _is_user_script(str(item.get("path") or ""))]
-    source = "\n\n".join(f"```{item['path']}\n{str(item.get('content') or '').rstrip()}\n```" for item in scripts)
+    paths = {item["path"] for item in files if _is_user_script(item["path"])}
+    sources = [item for item in files if item["path"] in paths or item["path"] == "requirements.txt"]
+    data = json.dumps({"missing": missing, "files": sources}, ensure_ascii=False)
     prompt = (
-        "下面的 Python 入口引用了这些模块，仓库里没有它们的源码，也不能当成 pip 包安装：" + "、".join(missing) + "。请改写成服务器上能直接运行的 Python，保持原来的命令行参数和计算结果。"
+        "JSON 的 missing 列出了缺少源码且不能安装的模块。请改写 files 中引用它们的 Python 脚本，保持原来的命令行参数和计算结果。"
         "只使用标准库，以及脚本里已经出现、并且是真实 pip 项目的第三方库。"
         "不要保留这些缺失模块的 import，也不要把它们写进 requirements。"
-        "每个文件用一个 markdown 代码块，语言行写上原来的 scripts/路径。"
-        "如果需要依赖，再给一个 requirements.txt 代码块，只写 pip 包名。不要解释。\n\n" + source
+        "只返回 JSON 对象，files 数组只包含需要改动的文件。每项的 path 使用输入中的原路径，content 是完整源码字符串。"
+        "需要更新依赖时一并返回完整的 requirements.txt。不要附加解释或 Markdown 代码块。"
     )
     request = BasicLLMRequest(
         openai_api_base=model.openai_api_base,
@@ -1392,46 +1397,37 @@ def _rewrite_unresolved_scripts(files: list[dict[str, str]], missing: list[str],
         vendor_type=vendor,
         skip_ssl_verify=vendor_skips_ssl_verify(model),
         max_output_tokens=0,
-        temperature=resolve_gateway_temperature(model.model_name, 0, vendor),
     )
+    allowed_paths = paths | {"requirements.txt"}
+    file_schema = {
+        "type": "object",
+        "properties": {"path": {"type": "string", "enum": sorted(allowed_paths)}, "content": {"type": "string"}},
+        "required": ["path", "content"],
+        "additionalProperties": False,
+    }
+    response_format = strict_format("script_changes", {"files": {"type": "array", "items": file_schema}})
     try:
         client = LLMClientFactory.create_client(request, disable_stream=True, isolated=True, timeout=120, max_retries=0)
-        response = client.invoke([HumanMessage(content=prompt)])
+        updates = invoke_json(client, prompt, data, response_format).get("files")
+    except ValueError:
+        return None
     except Exception as exc:
         logger.exception(
             "event=conversation_skill_package_unresolved_rewrite accepted=0 failed_stage=rewrite error_type=%s",
             type(exc).__name__,
         )
         return None
-    content = getattr(response, "content", "")
-    if isinstance(content, list):
-        content = "".join(block if isinstance(block, str) else str(block.get("text") or "") for block in content if isinstance(block, (str, dict)))
-    parsed = _fenced_files(str(content or ""))
-    if not parsed:
+    if not isinstance(updates, list):
         return None
-    return _replace_user_scripts(files, parsed)
-
-
-def _replace_user_scripts(files: list[dict[str, str]], parsed: list[tuple[str, str]]) -> list[dict[str, str]] | None:
-    scripts = [item for item in files if _is_user_script(str(item.get("path") or ""))]
-    py_files = [(path, content) for path, content in parsed if str(path).endswith(".py")]
-    requirements = [(path, content) for path, content in parsed if path == "requirements.txt"]
-    if not py_files:
+    for item in updates:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str) or item["path"] not in allowed_paths:
+            return None
+        if not isinstance(item.get("content"), str) or not item["content"].strip():
+            return None
+    changes, error = _normalize_files(updates)
+    if error or not _has_script(changes):
         return None
-    if len(scripts) == 1 and len(py_files) == 1:
-        py_files = [(str(scripts[0]["path"]), py_files[0][1])]
-    kept = [item for item in files if not _is_user_script(str(item.get("path") or "")) and str(item.get("path") or "") != "requirements.txt"]
-    if requirements:
-        for path, content in requirements:
-            kept.append({"path": path, "content": content if str(content).endswith("\n") else str(content) + "\n"})
-    else:
-        kept.extend(item for item in files if str(item.get("path") or "") == "requirements.txt")
-    for path, content in py_files:
-        rel = str(path).replace("\\", "/").strip().lstrip("/")
-        if not rel.startswith("scripts/"):
-            rel = f"scripts/{PurePosixPath(rel).name}"
-        kept.append({"path": rel, "content": content if str(content).endswith("\n") else str(content) + "\n"})
-    return kept
+    return _overlay_files(files, changes)
 
 
 def _ready_draft(loaded: dict[str, Any], *, skill, authoring, team_ids: list[int]) -> dict[str, Any]:

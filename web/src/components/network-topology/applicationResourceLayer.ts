@@ -13,6 +13,19 @@ export const LAYER_KEYS = [
 
 export type LayerKey = (typeof LAYER_KEYS)[number];
 
+const MIN_EXPAND_DEPTH = 1;
+const MAX_EXPAND_DEPTH = 5;
+
+export function getVisibleLayerKeys(
+  counts: Partial<Record<LayerKey, number>>,
+  depth?: number,
+): LayerKey[] {
+  if (!Number.isInteger(depth) || depth < MIN_EXPAND_DEPTH || depth > MAX_EXPAND_DEPTH) {
+    return [...LAYER_KEYS];
+  }
+  return LAYER_KEYS.filter((key, index) => index <= depth || (counts[key] ?? 0) > 0);
+}
+
 export const MODEL_APP_TOPO_LAYERS = [
   'system',
   'service',

@@ -11,7 +11,7 @@
 >   **不**同步挡启动；清洗在维护窗口手工执行  
 > - **没有** `prepare_cmdb_instance_uuid_cutover`、**没有** 删列 cutover 迁移（后续另开，编号另定）  
 > - 同步清洗 **不得** 进入 `batch_init` 硬门禁；**不得** 改 `migrate \|\| true` 语义来掩盖失败  
-> 详见 `specs/changes/cmdb-instance-uuid/IMPLEMENTATION_PLAN.md` T5/T8。
+
 
 ## 1. 切换前门禁
 
@@ -88,7 +88,7 @@ uv run python manage.py migrate_cmdb_instance_uuid_refs --verify
   Operation `request/result_snapshot` 与未成功 Outbox `payload`。无法映射的孤儿只计数、不阻断 verify。  
   变更历史 `before_data/after_data` 与系统操作日志本阶段不迁。  
 - 图重建烟测记录。  
-- 自动化证据见 `specs/changes/cmdb-instance-uuid/ACCEPTANCE.md`。
+
 
 ## 5. 失败处理
 

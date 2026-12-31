@@ -31,7 +31,16 @@ class LogEventItem(serializers.Serializer):
     truncated = serializers.BooleanField(help_text="正文或附加字段是否触及长度或数量限制，或存在被省略的复杂值")
 
 
+class LogDistinctResult(serializers.Serializer):
+    field = serializers.CharField(help_text="去重字段")
+    rows = serializers.IntegerField(help_text="已扫描行数")
+    unique = serializers.IntegerField(help_text="已扫描行中非空标量的唯一值数")
+    missing = serializers.IntegerField(help_text="缺字段或没有可用标量值的行数")
+    complete = serializers.BooleanField(help_text="是否已扫描整个窗口")
+
+
 class LogSearchResponseSerializer(serializers.Serializer):
+    aggregation = LogDistinctResult(required=False, help_text="指定 distinct_by 时返回，覆盖不完整时仅代表已扫描部分")
     published_examples = [
         {
             "limit": 20,

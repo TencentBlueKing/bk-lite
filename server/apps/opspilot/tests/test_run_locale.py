@@ -10,22 +10,13 @@ from unittest.mock import MagicMock
 import pytest
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
 
+from apps.opspilot.harness.types import RunResult
 from apps.opspilot.services.chat_service import ChatService
 from apps.opspilot.utils.run_locale import get_run_locale, reset_run_locale, set_run_locale
 
 
 def _chat_result(message="ok"):
-    return SimpleNamespace(
-        message=message,
-        total_tokens=0,
-        prompt_tokens=0,
-        completion_tokens=0,
-        llm_call_count=0,
-        token_usage_calls=[],
-        finish_reason="stop",
-        output_truncated=False,
-        browser_steps=[],
-    )
+    return RunResult(message=message, finish_reason="stop")
 
 
 def test_same_thread_locales_do_not_leak():

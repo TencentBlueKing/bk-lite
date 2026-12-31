@@ -43,7 +43,7 @@ const TOOLTIP_SCROLL_STYLE = `
   max-width: 100%;
   min-width: 0;
 }
-.${ECHARTS_AXIS_TOOLTIP_CLASS} [${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}] > span:last-child {
+.${ECHARTS_AXIS_TOOLTIP_CLASS} [${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}] > span:nth-child(2):last-child {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

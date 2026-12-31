@@ -182,6 +182,42 @@ def test_generate_attachment_file_versions_same_document():
     assert version_attachment_filename("广州旅游介绍_美食重点版.pptx", ["广州旅游介绍.pptx"]) == "广州旅游介绍_v1.1.pptx"
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("request_text", "name", "prior", "expected"),
+    [
+        ("导出“值班表.csv”供下载", "值班表.csv", [], "值班表.csv"),
+        ("保存为 daily.csv 文件", "daily.csv", ["other.csv"], "daily.csv"),
+        ("导出值班表，文件名自定", "值班表.csv", [], "值班表_v1.0.csv"),
+        ("导出 region-daily.csv", "daily.csv", [], "daily_v1.0.csv"),
+        ("保存为 daily.csv.zip", "daily.csv", [], "daily_v1.0.csv"),
+        ("导出 daily.xlsx", "daily.csv", [], "daily_v1.0.csv"),
+        ("修改 daily.csv", "daily.csv", ["daily.csv"], "daily_v1.1.csv"),
+        ("修改 daily.csv", "daily.csv", ["daily_v1.3.csv"], "daily_v1.4.csv"),
+    ],
+)
+def test_requested_filename_on_first_delivery(request_text, name, prior, expected):
+    from apps.opspilot.metis.llm.tools.attachment.generate_attachment import generate_attachment_file
+
+    result = generate_attachment_file.func(
+        filename=name,
+        file_type="csv",
+        content="site,count\nA,2",
+        config={
+            "configurable": {
+                "execution_id": "named-export",
+                "node_id": "export",
+                "attachment_versioning": True,
+                "prior_attachment_filenames": prior,
+                "user_requests": (request_text,),
+            }
+        },
+    )
+    asset = WorkflowAttachmentAsset.objects.get(pk=result["attachment_asset_id"])
+    assert asset.filename == result["filename"] == expected
+    assert asset.file.read().decode("utf-8-sig").splitlines() == ["site,count", "A,2"]
+
+
 def test_version_attachment_filename_uses_max_version_when_priors_are_unordered():
     from apps.opspilot.services.workflow_attachment_service import version_attachment_filename
 

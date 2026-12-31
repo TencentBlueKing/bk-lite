@@ -11,6 +11,7 @@ import {
 } from '@ant-design/icons';
 import { ArchitectureProps } from '@/app/ops-analysis/types/architecture';
 import PermissionWrapper from '@/components/permission';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 import { useTranslation } from '@/utils/i18n';
 
 interface ArchitectureToolbarProps {
@@ -63,6 +64,7 @@ const ArchitectureToolbar: React.FC<ArchitectureToolbarProps> = ({
   frequenceValue = 0,
 }) => {
   const { t } = useTranslation();
+  const canOperate = hasInstanceOperate(selectedArchitecture?.permissions);
   const iconButtonClassName =
     'h-8 w-8 min-w-8 px-0! flex items-center justify-center rounded-full!';
   const bindingMeterTrigger = bindingMeter ? (
@@ -142,7 +144,7 @@ const ArchitectureToolbar: React.FC<ArchitectureToolbarProps> = ({
             />
           </Tooltip>
         )}
-        {!shareMode && !isEditMode && (
+        {!shareMode && !isEditMode && canOperate && (
           <PermissionWrapper requiredPermissions={['EditChart']}>
             <Tooltip title={t('common.edit')}>
               <Button

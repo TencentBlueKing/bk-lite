@@ -95,9 +95,19 @@ def local_attachment(asset, *, kind, remaining):
     }
 
 
-def issue_attachment_grant(*, owner_key, team_id, conversation=None, attachments=()):
+def issue_attachment_grant(*, owner_key, team_id, conversation=None, attachments=(), document_turn=None):
     """Call only after the entry point has authenticated the conversation/ uploads."""
     uploaded = list(attachments)
+    turn = None
+    if uploaded and document_turn:
+        text, message = document_turn
+        if isinstance(message, str) and message.startswith(text) and not any((item.mime_type or "").startswith("image/") for item in uploaded):
+            # Seal the exact document rendering, never its contents. Later page/context additions must survive.
+            turn = {
+                "text_length": len(text),
+                "digest": hashlib.sha256(message.encode()).hexdigest(),
+                "ids": [f"upload-{item.id}" for item in uploaded],
+            }
     if conversation is not None:
         scoped = ChatAttachment.objects.filter(
             conversation=conversation,
@@ -124,6 +134,7 @@ def issue_attachment_grant(*, owner_key, team_id, conversation=None, attachments
     return signing.dumps(
         {
             "uploads": uploaded_ids,
+            "document_turn": turn,
             "workspace": _channel_policy(conversation),
             "generated": generated,
             "owner": owner_key,
@@ -133,6 +144,17 @@ def issue_attachment_grant(*, owner_key, team_id, conversation=None, attachments
         salt=_GRANT_SALT,
         compress=True,
     )
+
+
+def document_references(token, message, names):
+    """Only replace the exact current upload rendering, in upload order, with resolved file handles."""
+    turn = signing.loads(token, salt=_GRANT_SALT, max_age=3600).get("document_turn")
+    if not turn or hashlib.sha256(message.encode()).hexdigest() != turn["digest"]:
+        return message
+    if any(key not in names for key in turn["ids"]):
+        return message
+    files = [{"id": key, "name": names[key]} for key in turn["ids"]]
+    return message[: turn["text_length"]] + "\n\n本轮附件原件：" + json.dumps(files, ensure_ascii=False)
 
 
 def authorized_upload_texts(token, requested_ids) -> list[str]:
@@ -203,35 +225,44 @@ def resolve_attachment_grant(token, *, local=False):
 
 
 ATTACHMENT_README = """当前会话授权附件清单：/attachments/index.json（名称、ID、大小）。
-按需读取文件，不要向用户展示临时下载地址。
-python attachments/read.py <附件ID>
-命令返回已下载文件路径；用 Python 或技能 execute 读取、修改，另存到当前任务目录。
-文件工具使用 /attachments/ 下的虚拟路径。
+使用本轮附件 ID 直接读取原件，按需处理，不必把文件内容抄入代码。
+Python 中执行 `from attachments.read import attachment_path`，用 `attachment_path("附件ID")` 获取原件的 pathlib.Path。
+Shell 中执行 `python attachments/read.py <附件ID>` 返回本轮下载路径。/attachments/ 仅是文件工具的虚拟路径。
+不要向用户展示临时下载地址。
 原始对象只授予 GET 权限；不能覆盖存储中的原附件。
 修改后必须调用 generate_attachment_file(filename=新文件名, file_type=类型, sandbox_path=产物路径) 保存新附件。
 """
 
 # Runs as a local child process; the reader only selects from the issued manifest.
 ATTACHMENT_READER = """import json, pathlib, sys
-try:
+
+def _read(attachment_id):
     root = pathlib.Path(__file__).resolve().parent
     entries = json.loads((root / 'index.json').read_text(encoding='utf-8'))
-    entry = next(item for item in entries if item['id'] == sys.argv[1])
+    entry = next(item for item in entries if item['id'] == attachment_id)
     target = (root / 'downloads') / entry['id'] / pathlib.PurePosixPath(entry['name'].replace('\\\\', '/')).name
     target.parent.mkdir(parents=True, exist_ok=True)
     if 'url' not in entry:
         if not target.is_file():
             raise ValueError('missing local attachment')
-        print(str(target))
-        sys.exit(0)
+        return target
     import urllib.request
     with urllib.request.urlopen(entry['url'], timeout=60) as source:
         data = source.read(20 * 1024 * 1024 + 1)
     if len(data) > 20 * 1024 * 1024:
         raise ValueError('file too large')
     target.write_bytes(data)
-    print(str(target))
-except Exception:
-    sys.stderr.write('附件读取失败：请确认附件 ID、有效期及存储连通性\\n')
-    sys.exit(1)
+    return target
+
+def attachment_path(attachment_id):
+    try:
+        return _read(attachment_id)
+    except Exception:
+        raise ValueError('附件读取失败：请确认附件 ID、有效期及存储连通性') from None
+
+if __name__ == '__main__':
+    try:
+        print(attachment_path(sys.argv[1] if len(sys.argv) > 1 else None))
+    except ValueError as error:
+        sys.exit(str(error))
 """

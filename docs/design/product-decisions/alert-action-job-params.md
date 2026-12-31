@@ -1,7 +1,6 @@
 # 告警处理作业参数产品决策记忆
 
 - 最近更新：2026-09-20
-- 当前规格：`specs/changes/alert-action-job-params/spec.md`
 
 ## 产品定位
 
@@ -46,4 +45,3 @@
 ## 决策来源
 
 - 2026-09-20 告警处理执行脚本参数与自动执行对齐。
-- 规格：`specs/changes/alert-action-job-params/spec.md`。

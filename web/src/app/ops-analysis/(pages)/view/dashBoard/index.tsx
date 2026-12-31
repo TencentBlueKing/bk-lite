@@ -67,6 +67,8 @@ import {
 } from '@/app/ops-analysis/types/dashBoard';
 import { DirItem } from '@/app/ops-analysis/types';
 import { useDataSourceManager } from '@/app/ops-analysis/hooks/useDataSource';
+import { useTimeFilterLabels } from '@/app/ops-analysis/hooks/useFilterDisplayLabels';
+import { describeAppliedTimeFilters } from '@/app/ops-analysis/utils/filterTemplate';
 import { useUnifiedFilter } from '@/app/ops-analysis/hooks/useUnifiedFilter';
 import { useDashBoardApi } from '@/app/ops-analysis/api/dashBoard';
 import {
@@ -84,6 +86,7 @@ import { getCanvasTarget } from '@/app/ops-analysis/utils/canvasTarget';
 import { useCanvasPeriodicRefresh } from '@/app/ops-analysis/hooks/useCanvasPeriodicRefresh';
 import { canvasPeriodicRefreshEnabled } from '@/app/ops-analysis/utils/canvasPlaybackRefresh';
 import { relabelApplicationTopologyFilters } from '@/app/ops-analysis/utils/applicationTopologyCanvasFilter';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 import type { CanvasRuntimeRefreshCause } from '@/app/ops-analysis/utils/canvasRefreshTimer';
 import {
   UnifiedFilterBar,
@@ -163,6 +166,8 @@ import {
 import {
   buildDashboardCanvasTargetsSection,
   buildDashboardEditStateSection,
+  buildDashboardEditStatusSection,
+  type DashboardEditAction,
 } from '@/app/ops-analysis/utils/dashboardEditContext';
 import {
   claimToolCall,
@@ -243,6 +248,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     playbackMode = false,
   }, ref) => {
     const { t } = useTranslation();
+    const timeFilterLabels = useTimeFilterLabels();
     const labelStoredFilters = useCallback(
       (filters: UnifiedFilterDefinition[]) =>
         relabelApplicationTopologyFilters({ filters }, {
@@ -437,6 +443,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       dataVariables,
     });
 
+    const lastEditAction = useRef<DashboardEditAction | undefined>(undefined);
     const canvasTarget = getCanvasTarget('dashboard', selectedDashboard, shareMode);
     const getDashboardDraftPayload = useCallback(
       (): CanvasDraftPayload => ({
@@ -475,6 +482,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         );
 
         restoreDraftRefreshInterval(payload, setSavedRefreshInterval);
+        lastEditAction.current = { type: '恢复草稿帧' };
         setLayout(nextLayout);
         setOtherConfig(migratedDraft.other);
         setDefinitions(loadedDefinitions);
@@ -499,6 +507,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       editing: isEditMode && !renderMode && !homepageMode,
       getPayload: getDashboardDraftPayload,
       applyPayload: applyDashboardDraftPayload,
+      onFrameSaved: () => { lastEditAction.current = { type: '手动存帧' }; },
     });
 
     const widgetLayoutItems = useMemo(
@@ -683,6 +692,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       setIsCreatingGroupName(false);
       setSaving(false);
       setDashboardReloadVersion(0);
+      lastEditAction.current = undefined;
       setRefreshCause('initial');
       setSavedRefreshInterval(0);
       setFilterSearchVersion(0);
@@ -1040,6 +1050,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       otherConfig,
       savedRefreshInterval,
       selectedDashboardId: selectedDashboard?.data_id,
+      selectedDashboardPermissions: selectedDashboard?.permissions,
       selectedOrganizationId,
       appliedNamespaceId,
       appliedFilterDefinitions,
@@ -1064,6 +1075,8 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       return registerToolResultHandler(DASHBOARD_APPLY_TOOL, (result) => {
         if (!claimToolCall(appliedToolCallsRef.current, result.toolCallId)) return;
         const current = applyProposalRef.current;
+        if (current.locked) return;
+        if (!hasInstanceOperate(current.selectedDashboardPermissions)) return;
         const presentation = presentAnalysisTurn(result.content, { locked: current.locked, surface: 'dashboard' });
         const action = readDashboardApplyAction(result.content);
         const id = current.selectedDashboardId;
@@ -1245,13 +1258,25 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           if (JSON.stringify(nextOther) !== JSON.stringify(current.otherConfig)) setOtherConfig(nextOther);
           if (nextInterval !== current.savedRefreshInterval) setSavedRefreshInterval(nextInterval);
           canvasIdentityRef.current.markApplied(identity);
-          const partial = skips.length > 0 || Boolean(applied.warnings?.length) || diffs.some((item) => item.kind === 'spill');
+          const partial = skips.length > 0 || Boolean(applied.warnings?.length)
+            || diffs.some((item) => item.kind === 'spill')
+            || restored.restored.some((item) => item.kind !== 'derived');
           write.finish(
             partial ? 'partial' : 'applied',
             undefined,
             changedAppliedIds(current.layout, grantedSynced),
           );
-          if (!partial) message.success(t('dashboard.aiApplySuccess'));
+          lastEditAction.current = {
+            type: '应用到编辑画布',
+            partial,
+            toolCallId: result.toolCallId,
+            skipped: skips.length,
+          };
+          if (!partial) {
+            const ranges = describeAppliedTimeFilters(grantedFilters, grantedValues, timeFilterLabels);
+            if (ranges.length) message.success([t('dashboard.aiApplySuccess'), ...ranges].join(' · '));
+            else message.success(t('dashboard.aiApplySuccess'));
+          }
           void syncDashboardCanvasResources(grantedSynced).then((canvasDataSources) => {
             if (canvasDataSources == null) return;
             const latest = applyProposalRef.current;
@@ -1277,6 +1302,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       syncFilterStateAfterLayoutChange,
       syncFilterValuesWithDefinitions,
       syncLayoutFilterBindings,
+      timeFilterLabels,
       t,
     ]);
 
@@ -1295,6 +1321,14 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       return {
         app: 'ops-analysis',
         sections: [
+          ...(!shareMode && dashboardId && !loading
+            ? [buildDashboardEditStatusSection(
+              dashboardId,
+              hasUnsavedChanges(),
+              lastEditAction.current,
+              describeAppliedTimeFilters(appliedFilterDefinitions, appliedFilterValues, timeFilterLabels),
+            )]
+            : []),
           buildDashboardCanvasTargetsSection(layout, mode, dashboardId, canvasWrites.read(dashboardId), canvasIdentity.snapshot()),
           buildDashboardEditStateSection({
             dashboardId: selectedDashboard?.data_id,
@@ -1314,6 +1348,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       homepageMode,
       playbackMode,
       renderMode,
+      loading,
       layout,
       definitions,
       filterValues,
@@ -1321,6 +1356,9 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       savedRefreshInterval,
       selectedDashboard?.data_id,
       selectedDashboard?.name,
+      appliedFilterDefinitions,
+      appliedFilterValues,
+      timeFilterLabels,
       canvasIdentity,
     ]);
 
@@ -1394,7 +1432,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       useCanvasPeriodicRefresh({
         ...canvasTarget,
         savedInterval: savedRefreshInterval,
-        hasEditPermission: hasPermission(['EditChart']),
+        hasEditPermission: hasPermission(['EditChart']) && hasInstanceOperate(selectedDashboard?.permissions),
         updateItem,
         enabled: canvasPeriodicRefreshEnabled(!renderMode && !isEditMode && !exporting, playbackMode),
         onPeriodicRefresh: handlePeriodicRefresh,
@@ -1519,6 +1557,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           view_sets: serializeDashboardGridStackLayout(layout),
         };
         await saveDashboard(selectedDashboard.data_id, saveData);
+        lastEditAction.current = { type: '正式保存' };
         const previousDefinitions = originalDefinitions;
         const nextDraft = applyChangedDefaultsIfStillOnPrevious(
           previousDefinitions,
@@ -1604,6 +1643,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         ),
       );
 
+      lastEditAction.current = { type: '取消编辑' };
       setLayout([...originalLayout]);
       setOtherConfig({ ...originalOtherConfig });
       setDefinitions([...originalDefinitions]);
@@ -1651,6 +1691,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       setUndoStack(moved.undo);
       setRedoStack(moved.redo);
       restoreHistoryEntry(moved.entry);
+      lastEditAction.current = { type: '撤销一步' };
       message.success(t('dashboard.undoAiApplySuccess'));
     }, [undoStack, redoStack, restoreHistoryEntry, t]);
 
@@ -1660,6 +1701,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       setUndoStack(moved.undo);
       setRedoStack(moved.redo);
       restoreHistoryEntry(moved.entry);
+      lastEditAction.current = { type: '重做一步' };
       message.success(t('dashboard.redoSuccess'));
     }, [undoStack, redoStack, restoreHistoryEntry, t]);
 
@@ -2093,7 +2135,10 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         onApplyInitial={setAppliedFilterValues}
         prefixContent={namespaceSelectorElement}
         popupZIndex={isFullscreen ? 1200 : undefined}
-        canEditCanvas={hasPermission(['EditChart'])}
+        canEditCanvas={
+          hasPermission(['EditChart']) &&
+          hasInstanceOperate(selectedDashboard?.permissions)
+        }
       />
     );
 

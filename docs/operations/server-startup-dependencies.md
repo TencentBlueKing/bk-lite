@@ -229,10 +229,19 @@ instances/结果快照、Operation snapshot/未成功 Outbox；不迁变更历�
 禁止把清洗失败用 `migrate || true`、吞异常或 `sleep` 掩盖后继续恢复写流量
 （指启动硬门禁路径；运行期任务的失败重试不属于启动门禁）。
 
-
 ## 节点管理内置采集器预置配置刷新
 
-`node_init` 导入采集器目录时，只比较库中和文件里的 `default_config`。相同则不查节点配置。不同则在本地数据库里按 500 行一批改写该采集器 `is_pre=True` 的预置正文，正文相同不写，然后才写入新的 `default_config`。这是本地 ORM 操作，不依赖 Supervisor 进程，只在模板变化的那次启动付出时间。某个采集器刷新失败只记 ERROR 并保留旧 `default_config`，不阻断启动，下次启动重做。见 `specs/changes/builtin-collector-preset-refresh/spec.md`。不得扩大成每次启动扫描节点。
+`node_init` 导入采集器目录时，只比较库中和文件里的 `default_config`。相同则不查节点配置。不同则在本地数据库里按 500 行一批改写该采集器 `is_pre=True` 的预置正文，正文相同不写，然后才写入新的 `default_config`。这是本地 ORM 操作，不依赖 Supervisor 进程，只在模板变化的那次启动付出时间。某个采集器刷新失败只记 ERROR 并保留旧 `default_config`，不阻断启动，下次启动重做。见 [历史记录 builtin-collector-preset-refresh](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/builtin-collector-preset-refresh/spec.md)。不得扩大成每次启动扫描节点。
+
+## 作业凭据升级顺序
+
+使用系统凭据仓库时，先应用 [Job 迁移 0022](../../server/apps/job_mgmt/migrations/0022_jobexecution_credential_actor.py)，再更新 HTTP、NATS、Job Worker 和 Beat。带口令的 SSH 私钥还需要升级对应区域的 Ansible 执行器和承担 SCP 分发的 NATS 执行器。旧 Worker 无法消费仓库绑定，回退前先处理已绑定目标并排空在途执行。恢复手填配置时由操作者重新提供凭据。
+
+## 中心 Vector 的初始配置
+
+发布前通过 [system_vector_token](../../server/apps/log/management/commands/system_vector_token.py) 确保[初始快照](../../server/apps/log/services/log_extractor/publication.py)存在。没有提取规则时也需要完整的空规则拓扑。部署探测应阻止无快照的中心 Vector 启动。快照重建失败不得阻断通用 Server 启动。
+
+验收时核对中心 Vector 常驻消费 NATS 后写入 VictoriaLogs 的提取结果。回退前保留最后成功的快照。如需移除快照存储，先停止 HTTP provider 并恢复静态中心配置。
 
 ## Agent 修改检查清单
 

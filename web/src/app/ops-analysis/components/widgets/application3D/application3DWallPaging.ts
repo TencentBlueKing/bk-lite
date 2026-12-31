@@ -59,13 +59,6 @@ export const paginateApplication3DWallItems = (
   };
 };
 
-/** A section with several pages keeps the full-page grid; a one-page section sizes to the cards it has. */
-export const resolveApplication3DWallLayoutCount = (
-  visibleCount: number,
-  sectionPageCount: number,
-  pageSize = APPLICATION3D_WALL_PAGE_SIZE,
-) => (sectionPageCount > 1 ? pageSize : visibleCount);
-
 const pageCountFor = (count: number, pageSize: number) => (
   count <= 0 ? 0 : Math.ceil(count / pageSize)
 );
@@ -85,7 +78,6 @@ export interface Application3DWallPagePlan {
   section: Application3DWallSectionName | null;
   sectionPage: number;
   sectionPageCount: number;
-  layoutCount: number;
   alarmPageCount: number;
   restPageCount: number;
 }
@@ -100,7 +92,6 @@ const emptyPlan = (): Application3DWallPagePlan => ({
   section: null,
   sectionPage: 1,
   sectionPageCount: 0,
-  layoutCount: 0,
   alarmPageCount: 0,
   restPageCount: 0,
 });
@@ -145,11 +136,6 @@ export const planApplication3DWallPages = (
     section: inAlarm ? 'alarm' : 'rest',
     sectionPage,
     sectionPageCount,
-    layoutCount: resolveApplication3DWallLayoutCount(
-      pageItems.length,
-      sectionPageCount,
-      pageSize,
-    ),
     alarmPageCount,
     restPageCount,
   };

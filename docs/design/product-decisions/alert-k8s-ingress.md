@@ -1,7 +1,6 @@
 # K8s 事件接入入口产品决策记忆
 
 - 最近更新：2026-11-26
-- 当前规格：`specs/changes/alert-k8s-cloud-region-ingress/spec.md`
 
 ## 产品定位
 

@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 
 from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.common.internal_output import strict_format
 from apps.opspilot.models import WikiGenerationOverview
 from apps.opspilot.services.wiki.wiki_budget_service import estimate_tokens
 
@@ -20,26 +21,14 @@ class OverviewRouteResult:
 
 def _parse_scopes(raw, allowed):
     text = str(raw or "").strip()
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < start:
-        return ()
     try:
-        payload = json.loads(text[start : end + 1])
-    except (TypeError, ValueError):
-        return ()
-    result = []
-    for item in payload.get("scopes") or []:
-        if not isinstance(item, dict):
-            continue
-        try:
-            pair = (int(item.get("kb_id")), int(item.get("directory_id")))
-        except (TypeError, ValueError):
-            continue
-        if pair in allowed and pair not in result:
-            result.append(pair)
-        if len(result) >= 3:
-            break
-    return tuple(result)
+        payload = json.loads(text[text.index("{") : text.rindex("}") + 1])
+    except ValueError:
+        return None
+    codes = payload.get("scopes") if isinstance(payload, dict) else None
+    if not isinstance(codes, list) or any(not isinstance(code, str) or code not in allowed for code in codes):
+        return None
+    return tuple(dict.fromkeys(allowed[code] for code in codes))[:3]
 
 
 def route_overview_scopes(
@@ -59,7 +48,7 @@ def route_overview_scopes(
     if catalog_limit <= 0:
         return OverviewRouteResult((), 0, False, "budget_unavailable")
 
-    allowed = set()
+    allowed = {}
     catalog = []
     used_tokens = 0
     for knowledge_base, read_scope in scopes:
@@ -76,8 +65,7 @@ def route_overview_scopes(
         for overview in overviews:
             text = overview.semantic_text if overview.semantic_status == "ready" and overview.semantic_text else overview.deterministic_text
             row = {
-                "kb_id": knowledge_base.pk,
-                "directory_id": overview.directory_id,
+                "code": f"s{len(catalog)}",
                 "directory": overview.directory.name,
                 "overview": str(text or "")[:800],
             }
@@ -85,16 +73,16 @@ def route_overview_scopes(
             if used_tokens + row_tokens > catalog_limit:
                 continue
             catalog.append(row)
-            allowed.add((knowledge_base.pk, overview.directory_id))
+            allowed[row["code"]] = (knowledge_base.pk, overview.directory_id)
             used_tokens += row_tokens
     if not catalog:
         return OverviewRouteResult((), 0, False, "catalog_empty")
 
-    prompt = (
-        "根据用户问题，从目录概览中选择最可能包含答案的目录，最多 3 个。"
-        '只输出一行 JSON：{"scopes":[{"kb_id":1,"directory_id":2}]}。'
-        '不要解释、不要 Markdown。没有可靠目录时返回 {"scopes":[]}，不得编造 ID。\n'
-        f"用户问题：{query}\n目录概览：" + json.dumps(catalog, ensure_ascii=False)
+    system = "根据 query，从 catalog 选择最可能包含答案的目录，最多 3 个。仅返回目录的 code。" '只输出 JSON 对象，例如 {"scopes":["s0"]}。没有可靠目录时返回 {"scopes":[]}。'
+    prompt = json.dumps({"query": query, "catalog": catalog}, ensure_ascii=False)
+    response_format = strict_format(
+        "wiki_overview_route",
+        {"scopes": {"type": "array", "items": {"type": "string", "enum": list(allowed)}}},
     )
     # 查询路由是可选增强：LLM 截断/空输出不得打断主对话，降级为未选目录继续检索。
     try:
@@ -103,6 +91,8 @@ def route_overview_scopes(
             prompt,
             budget=call_budget,
             stage="query_overview_route",
+            system=system,
+            response_format=response_format,
             output_reserve=800,
         )
     except Exception as exc:
@@ -112,6 +102,8 @@ def route_overview_scopes(
         )
         return OverviewRouteResult((), used_tokens, True, "llm_failed")
     selected = _parse_scopes(raw, allowed)
+    if selected is None:
+        return OverviewRouteResult((), used_tokens, True, "invalid_output")
     return OverviewRouteResult(
         selected,
         used_tokens,

@@ -107,7 +107,8 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(create_backup_table, drop_backup_table),
+        # MySQL 不支持事务内 DDL，只有备份表建删跳过 RunPython 的独立事务。
+        migrations.RunPython(create_backup_table, drop_backup_table, atomic=False),
         migrations.RunPython(merge_duplicate_show_fields, restore_duplicate_show_fields),
         migrations.AddConstraint(
             model_name="showfield",

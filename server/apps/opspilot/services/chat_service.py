@@ -12,10 +12,10 @@ from asgiref.sync import ThreadSensitiveContext
 from apps.core.logger import opspilot_logger as logger
 from apps.core.mixinx import EncryptMixin
 from apps.core.utils.loader import LanguageLoader
-from apps.opspilot.harness.delivery import execute
+from apps.opspilot.harness.delivery import RUN_FAILURE_CODES, execute
 from apps.opspilot.harness.types import RunRequest
 from apps.opspilot.metis.llm.common.job_target_choice import OTHER_JOB_TARGET
-from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE, INTERNAL_SAMPLING_TEMPERATURE_KEY, resolve_gateway_temperature
+from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, exception_content, provider_llm_failure
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.metis.llm.tools.resident_builtins import install_resident_tools
@@ -51,6 +51,7 @@ from apps.opspilot.services.chat_request import ChatRequest
 from apps.opspilot.services.conversation_skill_package import AUTHORING_EXTRA_KEY, AUTHORING_PROMPT_SUFFIX
 from apps.opspilot.services.history_service import history_service
 from apps.opspilot.services.llm_context_budget import DEFAULT_CHAT_SCENE_OUTPUT_TOKENS, working_budget_for_model
+from apps.opspilot.services.previous_query import PreviousQueries
 from apps.opspilot.services.skill_channel_tool_organization import TOOL_ACTOR_KEY, OrganizationChoiceRequired, server_tool_actor_payload
 from apps.opspilot.services.skill_memory_service import append_skill_memory_block
 from apps.opspilot.services.tool_connection_vault import bind_chat_tools, omit_slot_keys, without_slot_keys
@@ -403,10 +404,10 @@ class ChatService:
                 raise worker_result["error"]
             response = worker_result["response"]
 
-            # 构建返回结果
+            failure = RUN_FAILURE_CODES.get(response.state)
             result = {
                 "message": response.message,
-                "success": True,
+                "success": failure is None,
                 "total_tokens": response.total_tokens,
                 "prompt_tokens": response.prompt_tokens,
                 "completion_tokens": response.completion_tokens,
@@ -416,6 +417,8 @@ class ChatService:
                 "output_truncated": response.output_truncated,
                 "browser_steps": response.browser_steps,
             }
+            if failure:
+                result.update(error_type=failure, error=response.message)
 
             if wiki_kb_ids and response.output_truncated:
                 result["warning_code"] = "wiki_answer_output_truncated"
@@ -762,14 +765,6 @@ class ChatService:
             resolved_prompt = f"{resolved_prompt}{AUTHORING_PROMPT_SUFFIX}"
 
         vendor_type = llm_model.vendor.vendor_type if llm_model.vendor_id else ""
-        # 对话温度固定 1；技能表与请求里的旧滑条值忽略。
-        # 内部节点可通过 internal_sampling_temperature 保留低温采样；
-        # 固定单位模型仍经 resolve_gateway_temperature 省略该字段。
-        if INTERNAL_SAMPLING_TEMPERATURE_KEY in kwargs:
-            requested_temperature = kwargs[INTERNAL_SAMPLING_TEMPERATURE_KEY]
-        else:
-            requested_temperature = DEFAULT_CHAT_TEMPERATURE
-        sampling_temperature = resolve_gateway_temperature(llm_model.model_name, requested_temperature, vendor_type)
 
         # 构建聊天参数
         chat_kwargs = {
@@ -780,7 +775,7 @@ class ChatService:
             "protocol_type": llm_model.protocol_type,
             "vendor_type": vendor_type,
             "system_message_prompt": resolved_prompt,
-            "temperature": sampling_temperature,
+            "temperature": DEFAULT_CHAT_TEMPERATURE,
             "user_message": user_message,
             "chat_history": chat_history,
             "user_id": str(kwargs["user_id"]),
@@ -907,6 +902,11 @@ class ChatService:
             runtime_extra["reply_channel"] = "WECOM_BOT"
         set_unattended_flag(runtime_extra, unattended)
         _attach_pending_question(chat_kwargs, kwargs)
+        previous = kwargs.get("previous_queries")
+        runtime_extra.pop("previous_queries", None)
+        handling_choice = any(runtime_extra.get(key) for key in ("pending_question", "job_confirmation_reply", "stale_choice"))
+        if isinstance(previous, PreviousQueries) and not handling_choice:
+            runtime_extra["previous_queries"] = previous.items
         _attach_wiki_material_write(chat_kwargs, kwargs)
         publish_cluster_turn(chat_kwargs, kwargs)
         return chat_kwargs, doc_map, title_map

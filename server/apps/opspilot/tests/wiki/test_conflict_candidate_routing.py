@@ -38,13 +38,15 @@ def test_conflict_routing_fits_real_evidence_to_remaining_material_budget(
 
     prompts = []
 
-    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve):
+    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve, **kwargs):
         reservation = budget.ensure_call(
             stage,
             prompt,
             output_reserve=output_reserve,
         )
         prompts.append(prompt)
+        assert kwargs["response_format"]["json_schema"]["strict"] is True
+        assert json.loads(prompt)[0]["incoming_index"] == 0
         output = json.dumps(
             {
                 "comparisons": [
@@ -180,7 +182,7 @@ def test_conflict_routing_retries_empty_llm_then_keeps_comparison(wiki_factory):
     knowledge_base, page, budget = _conflict_routing_context(wiki_factory, max_calls=8)
     stages = []
 
-    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve):
+    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve, **kwargs):
         reservation = budget.ensure_call(stage, prompt, output_reserve=output_reserve)
         stages.append(stage)
         if stage == "material_conflict_batch":
@@ -234,7 +236,7 @@ def test_conflict_routing_marks_unresolved_when_llm_stays_empty(wiki_factory, ca
     knowledge_base, page, budget = _conflict_routing_context(wiki_factory, max_calls=8)
     stages = []
 
-    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve):
+    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve, **kwargs):
         reservation = budget.ensure_call(stage, prompt, output_reserve=output_reserve)
         stages.append(stage)
         budget.record_call(reservation, "")
@@ -277,7 +279,7 @@ def test_conflict_routing_degrades_when_retry_exceeds_token_budget(wiki_factory,
     )
     stages = []
 
-    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve):
+    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve, **kwargs):
         reservation = budget.ensure_call(stage, prompt, output_reserve=output_reserve)
         stages.append(stage)
         budget.record_call(reservation, "")
@@ -364,7 +366,7 @@ def test_conflict_routing_compares_generic_title_against_existing_page(wiki_fact
     knowledge_base.refresh_from_db()
     prompts = []
 
-    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve):
+    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve, **kwargs):
         reservation = budget.ensure_call(stage, prompt, output_reserve=output_reserve)
         prompts.append(prompt)
         output = json.dumps(
@@ -430,7 +432,7 @@ def test_conflict_routing_prefers_human_page_when_titles_share_subject_stem(wiki
     )
     knowledge_base.refresh_from_db()
 
-    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve):
+    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve, **kwargs):
         reservation = budget.ensure_call(stage, prompt, output_reserve=output_reserve)
         output = json.dumps(
             {
@@ -537,7 +539,7 @@ def _route_alarm_rule_pair(wiki_factory, *, chat_sourced):
     knowledge_base.refresh_from_db()
     invoked = False
 
-    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve):
+    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve, **kwargs):
         nonlocal invoked
         invoked = True
         reservation = budget.ensure_call(stage, prompt, output_reserve=output_reserve)
@@ -659,7 +661,7 @@ def test_uploaded_material_does_not_prefer_human_page_on_equal_conflict(wiki_fac
     ai_page.refresh_from_db()
     human_page.refresh_from_db()
 
-    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve):
+    def invoke_llm(_model_id, prompt, *, budget, stage, output_reserve, **kwargs):
         reservation = budget.ensure_call(stage, prompt, output_reserve=output_reserve)
         output = json.dumps(
             {

@@ -1,7 +1,6 @@
 # 系统管理 Teams 集成产品决策记忆
 
 - 最近更新：2026-11-13
-- 当前规格：`specs/changes/teams-im-notification-provider/spec.md`
 
 ## 产品定位
 
@@ -12,7 +11,7 @@
 
 ## 已确认范围
 
-- 首期只交付 `im_notification`：集成实例、连接测试、账号关联，以及按关联结果发送。关联规则见 `specs/capabilities/im-account-association.md`。
+- 首期只交付 `im_notification`：集成实例、连接测试、账号关联，以及按关联结果发送。关联规则见 `docs/design/product-decisions/im-account-association.md`。
 - 发送形态对齐 WeOps 通知：一个委托工作账号对多个收件人分别建立 1:1 私聊（多次一对一，不是群发）。
 - 登录认证、用户同步、`im_group` 拉群、Bot、Tab SSO 均不在首期。
 

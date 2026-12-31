@@ -91,6 +91,7 @@ def reset_external_browser_state():
 @pytest.fixture
 def browser_runtime():
     with (
+        patch("apps.system_mgmt.utils.network_whitelist_cache.get_network_whitelist_cidrs", return_value=["93.184.216.34/32"]),
         patch.object(browser_tool, "Browser", ExternalBrowser),
         patch.object(browser_tool, "BrowserAgent", ExternalBrowserAgent),
         patch.object(browser_tool, "ChatOpenAI", ExternalChatOpenAI),
@@ -122,6 +123,7 @@ def test_browse_website_keeps_credentials_out_of_task_and_emits_task_event(
     assert result["success"] is True
     assert result["content"] == "dashboard healthy"
     agent_kwargs = ExternalBrowserAgent.instances[0].kwargs
+    assert agent_kwargs["llm"].kwargs["temperature"] is None
     assert "<secret>x_username</secret>" in agent_kwargs["task"]
     assert "<secret>x_password</secret>" in agent_kwargs["task"]
     assert "super-secret" not in agent_kwargs["task"]
@@ -153,10 +155,7 @@ def test_browse_website_maps_login_failure_to_non_retryable_result(
         "success": False,
         "content": None,
         "url": "https://93.184.216.34/login",
-        "task": (
-            "【凭据已提供】用户名: <secret>x_username</secret>, "
-            "密码: <secret>x_password</secret>。登录"
-        ),
+        "task": ("【凭据已提供】用户名: <secret>x_username</secret>, " "密码: <secret>x_password</secret>。登录"),
         "has_errors": True,
         "errors": ["用户名或密码错误"],
         "steps_taken": 0,
@@ -169,9 +168,7 @@ def test_browse_website_maps_login_failure_to_non_retryable_result(
 def test_browse_website_maps_execution_interrupt_to_explicit_result(
     browser_runtime,
 ):
-    ExternalBrowserAgent.raised = browser_tool.BrowserExecutionInterruptedError(
-        "execution interrupted"
-    )
+    ExternalBrowserAgent.raised = browser_tool.BrowserExecutionInterruptedError("execution interrupted")
 
     result = browser_tool.browse_website.invoke(
         {
@@ -210,6 +207,7 @@ def test_extract_webpage_info_builds_selector_task_and_returns_data(
             "price": "商品价格",
         },
     }
+    assert ExternalBrowserAgent.instances[0].kwargs["llm"].kwargs["temperature"] is None
     task = ExternalBrowserAgent.instances[0].kwargs["task"]
     assert "- name: 商品名称" in task
     assert "- price: 商品价格" in task

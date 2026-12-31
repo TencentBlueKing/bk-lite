@@ -237,8 +237,8 @@ def _best_matching_prior(
     return best[0], best[1], best[2]
 
 
-def version_attachment_filename(filename: str, prior_filenames: list[str] | None = None) -> str:
-    """首次生成为 名称_v1.0，改同一份文件则在已有最大版本上递增为 _v1.1、_v1.2。"""
+def version_attachment_filename(filename: str, prior_filenames: list[str] | None = None, *, preserve_initial: bool = False) -> str:
+    """首版保留用户指定的完整名称，默认加 _v1.0。同一份文件始终按已有最大版本递增。"""
     stem, ext = attachment_name_parts(filename)
     base, current = attachment_version_base(stem)
     suffix = f".{ext}" if ext else ""
@@ -250,7 +250,7 @@ def version_attachment_filename(filename: str, prior_filenames: list[str] | None
         else:
             major, minor = matched_version[0], matched_version[1] + 1
         return f"{matched_base}_v{major}.{minor}{suffix}"
-    if current is None and base:
+    if current is None and base and not preserve_initial:
         return f"{base}_v1.0{suffix}"
     return f"{stem}{suffix}" if stem else filename
 
@@ -298,7 +298,7 @@ def attachment_expectations(content: str, kind: str, title: str, genre: str, hea
     if kind in ("docx", "pdf"):
         from apps.opspilot.services.attachment_document import document_front, document_genre, inline_text
 
-        cover, body = document_front(content, title, document_genre(genre))
+        cover, body = document_front(content, title, document_genre(genre), page_breaks=True)
         parts, tables = [], []
         for block in cover + body:
             if block[0] == "table":

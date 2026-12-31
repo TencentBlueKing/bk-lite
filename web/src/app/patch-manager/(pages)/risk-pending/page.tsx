@@ -26,8 +26,8 @@ import usePermissions from '@/hooks/usePermissions';
 
 const { RangePicker } = DatePicker;
 
-type Compliance = 'missing' | 'satisfied' | 'invalidated';
-type Remediation = 'unplanned' | 'scheduled' | 'remediating' | 'installing' | 'pending_reboot' | 'rebooting' | 'verifying' | 'failed' | 'fixed';
+type Compliance = 'missing' | 'satisfied' | 'invalidated' | 'declined';
+type Remediation = 'unplanned' | 'scheduled' | 'remediating' | 'installing' | 'pending_reboot' | 'rebooting' | 'verifying' | 'failed' | 'fixed' | 'declined';
 
 interface RiskItem {
   host_id: number;
@@ -51,6 +51,8 @@ interface RiskItem {
   inOtherTask: boolean;
   can_remediate?: boolean;
   can_reboot?: boolean;
+  requires_manual_package?: boolean;
+  has_manual_package?: boolean;
 }
 
 interface RiskRow {
@@ -434,7 +436,13 @@ export default function RiskPendingPage() {
           patch: patchLabel,
           sev: sevDisplay,
           status,
-          remark: it.inOtherTask ? t('patchManager.risk.inOtherTask') : it.compliance === 'invalidated' ? t('patchManager.risk.riskInvalidated') : '',
+          remark: it.inOtherTask
+            ? t('patchManager.risk.inOtherTask')
+            : it.compliance === 'invalidated'
+              ? t('patchManager.risk.riskInvalidated')
+              : it.requires_manual_package && !it.has_manual_package
+                ? t('patchManager.risk.packageRequired')
+                : '',
           deps: it.deps || '--',
           install_impact: it.install_impact,
           os_type: it.os_type,
@@ -763,7 +771,7 @@ export default function RiskPendingPage() {
             optionFilterProp="label"
             value={filters.remediation}
             onChange={(v) => setFilters((f) => ({ ...f, remediation: v }))}
-            options={(['unplanned', 'scheduled', 'installing', 'pending_reboot', 'rebooting', 'verifying', 'failed'] as const).map((value) => ({ label: t(`patchManager.remediationStatus.${value}`), value }))}
+            options={(['unplanned', 'scheduled', 'installing', 'pending_reboot', 'rebooting', 'verifying', 'failed', 'declined'] as const).map((value) => ({ label: t(`patchManager.remediationStatus.${value}`), value }))}
           />
         </Space>
         <Space>

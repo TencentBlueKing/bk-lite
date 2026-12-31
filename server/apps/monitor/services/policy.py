@@ -668,12 +668,30 @@ class PolicyService:
         return dimension_names(metric.dimensions)
 
     @staticmethod
+    def _complete_identity_group_by(group_by, monitor_object=None):
+        cleaned = []
+        seen = set()
+        for item in group_by or []:
+            name = str(item).strip()
+            if not name or name in seen:
+                continue
+            cleaned.append(name)
+            seen.add(name)
+        for key in getattr(monitor_object, "instance_id_keys", None) or []:
+            name = str(key).strip()
+            if not name or name in seen:
+                continue
+            cleaned.append(name)
+            seen.add(name)
+        return cleaned or ["instance_id"]
+
+    @staticmethod
     def _ensure_group_by(portable, monitor_object=None, plugin=None):
         existing = portable.get("group_by")
         if isinstance(existing, list):
             cleaned = [str(item).strip() for item in existing if str(item).strip()]
             if cleaned:
-                portable["group_by"] = cleaned
+                portable["group_by"] = PolicyService._complete_identity_group_by(cleaned, monitor_object)
                 return
         query = portable.get("query_condition") or {}
         if isinstance(query, dict) and query.get("type") == "formula":
@@ -684,18 +702,10 @@ class PolicyService:
                 if isinstance(query_group_by, list):
                     cleaned = [str(value).strip() for value in query_group_by if str(value).strip()]
                     if cleaned:
-                        portable["group_by"] = cleaned
+                        portable["group_by"] = PolicyService._complete_identity_group_by(cleaned, monitor_object)
                         return
         fallback = ["instance_id", *PolicyService._metric_dimension_names(portable, monitor_object, plugin)]
-        cleaned = []
-        seen = set()
-        for item in fallback:
-            name = str(item).strip()
-            if not name or name in seen:
-                continue
-            cleaned.append(name)
-            seen.add(name)
-        portable["group_by"] = cleaned or ["instance_id"]
+        portable["group_by"] = PolicyService._complete_identity_group_by(fallback, monitor_object)
 
     @staticmethod
     def _ensure_query_condition(portable, plugin=None):

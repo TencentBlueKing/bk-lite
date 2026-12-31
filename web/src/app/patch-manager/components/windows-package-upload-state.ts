@@ -11,12 +11,12 @@ export interface WindowsPackageUploadState {
 
 /** Windows 手工补丁编辑时的文件展示与替换权限。 */
 export function getWindowsPackageUploadState(patch: Patch | null): WindowsPackageUploadState {
-  const visible = !!patch && patch.os_type === 'windows' && patch.sources.length === 0;
+  const visible = !!patch && patch.os_type === 'windows' && (patch.sources.length === 0 || !patch.package_info);
   if (!visible || !patch) {
     return { visible: false, disabled: true, showRemoveIcon: false, fileList: [] };
   }
 
-  const canReplace = patch.pkg_status === 'download_failed';
+  const canReplace = patch.pkg_status === 'download_failed' || !patch.package_info;
   const fileList: UploadFile[] = patch.package_info ? [{
     uid: `windows-package-${patch.id}`,
     name: patch.package_info.file_name,

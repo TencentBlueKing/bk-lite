@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 
 from django.conf import settings
+from django.http import QueryDict
 from rest_framework import serializers
 
 from apps.core.logger import openapi_logger as logger
@@ -114,13 +115,21 @@ OPERATION_LOG_ENTRY = "openapi"
 
 
 def _expand_comma_lists(serializer_class, payload):
-    """GET 的数组按冻结契约用逗号分隔。JSON 里的列表保持原样。"""
+    """普通 GET 数组保留 CSV，显式 key[] 逐项取值，JSON 数组保持原样。"""
     if not isinstance(payload, dict):
         return payload
-    expanded = dict(payload)
+    query = isinstance(payload, QueryDict)
+    expanded = payload.dict() if query else dict(payload)
     for name, field in serializer_class().fields.items():
+        if not isinstance(field, serializers.ListField):
+            continue
+        alias = f"{name}[]"
+        if query and alias in payload:
+            del expanded[alias]
+            expanded[name] = payload.getlist(alias)
+            continue
         value = expanded.get(name)
-        if isinstance(field, serializers.ListField) and isinstance(value, str):
+        if isinstance(value, str):
             expanded[name] = [item for item in value.split(",") if item != ""]
     return expanded
 
@@ -131,6 +140,8 @@ def dispatch(identity: CallerIdentity, endpoint: Endpoint, payload: dict, source
     if not _check_permission(identity, endpoint):
         return fail(ErrorCode.PERM_MISSING, "permission denied")
 
+    if isinstance(payload, QueryDict) and any(key.endswith("[]") and key[:-2] in payload for key in payload):
+        return fail(ErrorCode.SCHEMA_INVALID, "cannot combine key and key[]")
     serializer = endpoint.serializer_class(data=_expand_comma_lists(endpoint.serializer_class, payload))
     if not serializer.is_valid():
         detail = "; ".join(f"{name}: {errors[0]}" for name, errors in list(serializer.errors.items())[:5])

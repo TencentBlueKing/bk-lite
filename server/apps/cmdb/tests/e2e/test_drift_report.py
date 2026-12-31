@@ -26,11 +26,9 @@ def test_drift_report_runs():
     assert isinstance(summary["results"], list)
 
 
-def test_drift_report_writes_markdown():
+def test_drift_report_writes_markdown(tmp_path):
     """drift_report 必须生成 markdown 报告文件。"""
-    md_path = E2E_ROOT / "drift_report.md"
-    if md_path.exists():
-        md_path.unlink()  # 先删,确保重新生成
+    md_path = tmp_path / "drift_report.md"
     result = subprocess.run(
         [PYTHON_BIN, "-m", "apps.cmdb.tests.e2e.utils.drift_report", "--format", "markdown", "--output", str(md_path)],
         cwd=E2E_ROOT,

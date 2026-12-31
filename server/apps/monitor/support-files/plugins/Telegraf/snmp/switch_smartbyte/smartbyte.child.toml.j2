@@ -87,7 +87,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["smartbyte"]
+        instance_id = ["{{ instance_id }}"]
 # ---- 温度：丢哨兵；超出 -40..125 ℃ 丢弃整行。无缩放。----
 [[processors.starlark]]
     namepass = ["device_temperature"]
@@ -105,7 +105,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["smartbyte"]
+        instance_id = ["{{ instance_id }}"]
 # ---- 风扇：normal(1)→1，failure(2)→2，其余丢弃。保留 index。----
 [[processors.starlark]]
     namepass = ["device_fan"]
@@ -124,7 +124,7 @@ def apply(metric):
     return None
 '''
     [processors.starlark.tagpass]
-        brand = ["smartbyte"]
+        instance_id = ["{{ instance_id }}"]
 # ---- 电源：on(1)→1，off(2)→2，其余丢弃；powerType unknown(0) 去掉 tag。保留 index。----
 [[processors.starlark]]
     namepass = ["device_psu"]
@@ -146,4 +146,4 @@ def apply(metric):
     return None
 '''
     [processors.starlark.tagpass]
-        brand = ["smartbyte"]
+        instance_id = ["{{ instance_id }}"]

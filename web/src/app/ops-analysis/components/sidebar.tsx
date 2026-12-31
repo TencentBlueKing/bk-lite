@@ -55,6 +55,7 @@ import {
   collectDirectoryChainGroupIds,
   collectDirectoryExpandKeys,
   filterGroupTreeByAllowedIds,
+  filterViewOnlyCanvasMenuKeys,
   getSidebarCanvasMenuKeys,
   isBuiltinCanvasGroupEditable,
   isBuiltinDirectory,
@@ -98,6 +99,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
   ({
     onSelect,
     onHydrateSelection,
+    onTreeLoaded,
     onDataUpdate,
     onCanvasContentReplaced,
     beforeImportUpdate,
@@ -764,7 +766,16 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
       if (carouselAction) {
         items.push(carouselAction);
       }
-      return withHomepageActions(item, items);
+      const visibleKeys = new Set(
+        filterViewOnlyCanvasMenuKeys(
+          item,
+          items.map((entry) => String(entry.key)),
+        ),
+      );
+      return withHomepageActions(
+        item,
+        items.filter((entry) => visibleKeys.has(String(entry.key))),
+      );
     };
 
     const addToCarouselAction = (item: DirItem): MoreActionsDropdownItem | null => {
@@ -918,6 +929,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
         setLoading(true);
         const data = await getDirectoryTree();
         setDirs(data);
+        onTreeLoaded?.(data);
         selectItemFromUrlParams(data);
         if (options?.expandDirectoryId != null) {
           const extraKeys = collectDirectoryExpandKeys(

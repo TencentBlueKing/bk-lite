@@ -99,14 +99,6 @@ def grant_dashboard_view(monkeypatch, allowed=True):
     )
 
 
-def grant_datasource_view(monkeypatch, allowed=True):
-    outcome = "allowed" if allowed else "denied"
-    monkeypatch.setattr(
-        "apps.operation_analysis.services.subscription_service." "DashboardSubscriptionService.evaluate_datasource_for_create_scan",
-        lambda request, datasource: outcome,
-    )
-
-
 # --- A4 normalize / resolve unit ---
 
 
@@ -266,7 +258,6 @@ def test_create_persists_static_filter_snapshot_and_execution_values(
     monkeypatch,
 ):
     grant_dashboard_view(monkeypatch)
-    grant_datasource_view(monkeypatch)
     monkeypatch.setattr(
         DashboardReportExecutionService,
         "_dispatch_render",
@@ -311,7 +302,6 @@ def test_scheduled_dynamic_date_resolves_against_scheduled_time(
     email_channel,
     monkeypatch,
 ):
-    grant_datasource_view(monkeypatch)
     monkeypatch.setattr(
         DashboardReportExecutionService,
         "_dispatch_render",
@@ -413,7 +403,6 @@ def test_update_filters_does_not_change_next_run_at(
     monkeypatch,
 ):
     grant_dashboard_view(monkeypatch)
-    grant_datasource_view(monkeypatch)
     created = api_client.post(
         subscription_url,
         {
@@ -473,7 +462,7 @@ def _dashboard_with_datasource(authenticated_user, groups=None):
     return dashboard, ds
 
 
-def test_create_fails_without_datasource_view(
+def test_create_succeeds_without_datasource_view(
     api_client,
     authenticated_user,
     subscription_url,
@@ -488,13 +477,13 @@ def test_create_fails_without_datasource_view(
         subscription_url,
         {
             "dashboard": dashboard.id,
-            "name": "无DS权限",
+            "name": "无DS权限仍可订",
             "recipient_email": "ops@example.com",
             "email_channel": email_channel.id,
         },
         format="json",
     )
-    assert response.status_code == 403
+    assert response.status_code == 201
 
 
 def test_create_fails_when_datasource_missing(
@@ -505,7 +494,6 @@ def test_create_fails_when_datasource_missing(
     monkeypatch,
 ):
     grant_dashboard_view(monkeypatch)
-    grant_datasource_view(monkeypatch)
     directory = Directory.objects.create(name="缺DS目录", groups=[1])
     dashboard = Dashboard.objects.create(
         name="引用已删DS",
@@ -609,7 +597,7 @@ def test_create_succeeds_when_permission_rule_rpc_times_out(
     assert response.status_code == 201
 
 
-def test_resume_active_rechecks_datasource_permission(
+def test_resume_active_does_not_recheck_datasource_permission(
     api_client,
     authenticated_user,
     subscription_url,
@@ -618,7 +606,6 @@ def test_resume_active_rechecks_datasource_permission(
 ):
     grant_dashboard_view(monkeypatch)
     dashboard, _ds = _dashboard_with_datasource(authenticated_user)
-    grant_datasource_view(monkeypatch, allowed=True)
 
     created = api_client.post(
         subscription_url,
@@ -633,13 +620,13 @@ def test_resume_active_rechecks_datasource_permission(
     )
     assert created.status_code == 201
 
-    grant_datasource_view(monkeypatch, allowed=False)
+    authenticated_user.permission = {"ops-analysis": {"view-View"}}
     resume = api_client.patch(
         f"{subscription_url}{created.data['id']}/",
         {"status": "active", "revision": created.data["revision"]},
         format="json",
     )
-    assert resume.status_code == 403
+    assert resume.status_code == 200
 
 
 def test_permission_step_still_enforced_at_execution(

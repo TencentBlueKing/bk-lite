@@ -1,5 +1,7 @@
 """意图节点多轮：第二轮应能拿到第一轮的会话历史（端到端）。"""
 
+import json
+
 import pytest
 
 from apps.opspilot.utils.chat_flow_utils.engine.core.base_executor import BaseNodeExecutor
@@ -18,8 +20,8 @@ class RecordingAgentExecutor(BaseNodeExecutor):
 @pytest.mark.django_db(transaction=True)
 def test_intent_node_injects_prior_turn_history(intent_workflow, mocker):
     invoke = mocker.patch(
-        "apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier.ChatService.invoke_chat",
-        return_value=({"message": "generate_script"}, {}, {}),
+        "apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier.LLMClientFactory.invoke_isolated",
+        return_value='{"intent":"generate_script"}',
     )
 
     # 第一轮：落一条 user + 一条 bot 历史（session=s1）
@@ -32,8 +34,8 @@ def test_intent_node_injects_prior_turn_history(intent_workflow, mocker):
     e2.custom_node_executors["agents"] = RecordingAgentExecutor(e2.variable_manager)
     e2.execute({"last_message": "深圳呢", "user_id": "u@test.com", "node_id": ENTRY_NODE_ID, "session_id": "s1"})
 
-    # 最后一次 invoke_chat 即第二轮意图分类
-    chat_history = invoke.call_args_list[-1][0][0]["chat_history"]
-    messages = [h["message"] for h in chat_history]
-    assert "广州天气如何" in messages, f"第二轮意图节点缺少上一轮历史: {messages}"
-    assert chat_history[-1]["message"] == "深圳呢"
+    data = json.loads(invoke.call_args.args[1][-1]["content"])
+    messages = [h["message"] for h in data["history"]]
+    assert "广州天气如何" in messages
+    assert "深圳呢" not in messages
+    assert data["input"] == "深圳呢"

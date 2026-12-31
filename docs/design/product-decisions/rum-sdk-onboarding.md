@@ -1,7 +1,6 @@
 # RUM 接入 SDK 产品决策记忆
 
 - 最近更新：2026-11-30
-- 当前规格：`specs/changes/rum-sdk-onboarding/spec.md`
 
 ## 产品定位
 

@@ -17,3 +17,17 @@
 页码从 1 开始，默认 20 条，最高 500 条。示例为 `GET /openapi/v1/apm/services?application_id=store&page=1&page_size=20`。连续查询保持筛选条件和时间窗不变。时间使用带时区的 ISO 8601，无时区时按北京时间。无样本的统计值可为空。
 
 HTTP 400 的 `SCHEMA_INVALID` 表示应按目录更正参数。`BUSINESS_REJECTED` 时检查对象可见性、窗口长度或存储状态，服务不可用时可稍后重试读取。HTTP 403 时核对令牌范围和用户权限。
+
+## OpsPilot 链路查询
+
+新建的内置令牌默认包含 `GET apm/traces` 和 `GET apm/traces/detail`。助手按当前用户的 `traces-View` 权限和实际令牌名单发现这两个接口，查询限当前组织。
+
+常规初始化保留已有指定名单。管理员确认沿用上版完整默认名单并需要链路查询时，可在 Server 环境执行一次：
+
+```sh
+python manage.py shell -c 'from apps.opspilot.services.builtin_openapi_token import sync_builtin_openapi_token; sync_builtin_openapi_token(upgrade_trace_scope=True)'
+```
+
+升级只给与上版默认名单完全一致的指定名单追加这两个权限。自定义名单由管理员按需单独授权。命令同时执行常规密钥哈希同步，保留停用状态和过期时间。
+
+链路列表按最新匹配操作时间和追踪号降序翻页。使用复合游标时，候选请求的详情仍在原查询窗口内取数，后续页以该窗口内的最新匹配操作判定是否已越过边界。相邻页使用相同的时间窗口和筛选条件。

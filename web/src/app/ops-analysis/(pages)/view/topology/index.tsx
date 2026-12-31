@@ -36,6 +36,7 @@ import { getCanvasTarget } from '@/app/ops-analysis/utils/canvasTarget';
 import { useCanvasPeriodicRefresh } from '@/app/ops-analysis/hooks/useCanvasPeriodicRefresh';
 import { canvasPeriodicRefreshEnabled } from '@/app/ops-analysis/utils/canvasPlaybackRefresh';
 import { normalizeCanvasRefreshInterval } from '@/app/ops-analysis/utils/canvasRefreshInterval';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 import {
   TopologyProps,
   TopologyRef,
@@ -318,7 +319,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       useCanvasPeriodicRefresh({
         ...canvasTarget,
         savedInterval: savedRefreshInterval,
-        hasEditPermission: hasPermission(['EditChart']),
+        hasEditPermission: hasPermission(['EditChart']) && hasInstanceOperate(selectedTopology?.permissions),
         updateItem,
         enabled: canvasPeriodicRefreshEnabled(!state.isEditMode, playbackMode),
         onPeriodicRefresh: (cause) => {
@@ -622,7 +623,10 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
           onSearch={handleFilterSearch}
           onReset={handleFilterSearch}
           onApplyInitial={setAppliedFilterValues}
-          canEditCanvas={hasPermission(['EditChart'])}
+          canEditCanvas={
+            hasPermission(['EditChart']) &&
+            hasInstanceOperate(selectedTopology?.permissions)
+          }
           prefixContent={namespaceSelectorElement}
           popupZIndex={isFullscreen ? 1200 : undefined}
         />

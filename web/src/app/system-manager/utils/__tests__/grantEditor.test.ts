@@ -447,8 +447,8 @@ describe('grant editor', () => {
         }],
       },
     })).toEqual([
-      { module: 'studio', label: 'Studio' },
-      { module: 'instance', subModule: 'linux', label: 'Instance / Host / Linux' },
+      { module: 'studio', path: ['studio'], label: 'Studio' },
+      { module: 'instance', subModule: 'linux', path: ['instance', 'host', 'linux'], label: 'Instance / Host / Linux' },
     ]);
   });
 });

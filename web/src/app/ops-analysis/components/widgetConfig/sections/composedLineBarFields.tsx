@@ -13,7 +13,7 @@ import type {
   FilterValue,
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
-import { applyParamInputOverrides, pendingFilterParams } from '@/app/ops-analysis/utils/componentFilterOptions';
+import { applyParamInputOverrides, pendingFilterParams, prefersCatalogOptionDeps } from '@/app/ops-analysis/utils/componentFilterOptions';
 import type { DatasourceItem, ParamItem, ResponseFieldDefinition } from '@/app/ops-analysis/types/dataSource';
 import { buildRoleFieldOptions } from '@/app/ops-analysis/components/widgetConfig/utils/chartFieldOptions';
 import { buildLineBarValueFieldOptions } from '@/app/ops-analysis/utils/lineBarFieldMapping';
@@ -151,12 +151,19 @@ export const ComposedLineBarFields: React.FC<{
     ? undefined
     : dataSources.find((item) => item.id === id);
   const dataSource = catalog?.params?.length && source?.dataSourceParams
-    ? { ...catalog, params: applyParamInputOverrides(catalog.params, source.dataSourceParams) }
+    ? {
+      ...catalog,
+      params: applyParamInputOverrides(catalog.params, source.dataSourceParams, {
+        preferCatalogOptionDeps: prefersCatalogOptionDeps(catalog),
+      }),
+    }
     : catalog;
   const sibling = sources?.[1 - slot];
   const siblingCatalog = dataSources.find((item) => item.id === sourceId(sibling?.dataSource));
   const siblingFilters = pendingFilterParams(
-    applyParamInputOverrides(siblingCatalog?.params ?? [], sibling?.dataSourceParams),
+    applyParamInputOverrides(siblingCatalog?.params ?? [], sibling?.dataSourceParams, {
+      preferCatalogOptionDeps: prefersCatalogOptionDeps(siblingCatalog),
+    }),
     filterDefinitions,
     sibling?.filterBindings,
   ).map((param) => ({

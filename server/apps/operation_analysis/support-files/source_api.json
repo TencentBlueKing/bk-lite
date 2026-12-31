@@ -3775,6 +3775,13 @@
         "required": true
       },
       {
+        "name": "instance_ids",
+        "type": "string",
+        "value": [],
+        "alias_name": "实例范围",
+        "filterType": "params"
+      },
+      {
         "name": "compact",
         "type": "string",
         "value": "true",
@@ -3807,6 +3814,11 @@
         "key": "option_label",
         "title": "选项名",
         "value_type": "string"
+      },
+      {
+        "key": "legacy_ids",
+        "title": "旧指标编号",
+        "value_type": "string"
       }
     ]
   },
@@ -3827,6 +3839,13 @@
         "alias_name": "指标",
         "filterType": "params",
         "required": true
+      },
+      {
+        "name": "instance_ids",
+        "type": "string",
+        "value": [],
+        "alias_name": "实例范围",
+        "filterType": "params"
       }
     ],
     "field_schema": [
@@ -5433,8 +5452,9 @@
       {
         "name": "metric_id",
         "type": "string",
-        "value": "",
+        "value": [],
         "alias_name": "指标",
+        "desc": "最多同时选择 5 个指标。",
         "filterType": "params",
         "inputConfig": {
           "control": "select",
@@ -5449,18 +5469,24 @@
             "queryParams": {
               "monitor_obj_id": {
                 "ref": "monitor_object_id"
+              },
+              "instance_ids": {
+                "ref": "instance_ids"
               }
-            }
-          }
+            },
+            "emptyUpstreamHintKey": "dashboard.selectInstanceFirst"
+          },
+          "multiple": true,
+          "maxCount": 5
         },
         "required": true
       },
       {
-        "name": "time_range",
+        "name": "time",
         "type": "timeRange",
-        "value": null,
+        "value": 360,
         "alias_name": "时间范围",
-        "filterType": "params",
+        "filterType": "filter",
         "required": true
       },
       {
@@ -5495,6 +5521,9 @@
             "queryParams": {
               "metric_id": {
                 "ref": "metric_id"
+              },
+              "instance_ids": {
+                "ref": "instance_ids"
               }
             }
           }
@@ -5577,6 +5606,17 @@
         "key": "unit",
         "title": "单位",
         "value_type": "string"
+      },
+      {
+        "key": "metric_name",
+        "title": "指标内部名",
+        "value_type": "string"
+      },
+      {
+        "key": "metric_label",
+        "title": "指标",
+        "value_type": "string",
+        "description": "与指标下拉一致的本地化展示名。"
       }
     ]
   },

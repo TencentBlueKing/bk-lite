@@ -43,6 +43,7 @@ import {
   decorateAlertSnapshotChartData,
   listAlertConditionCatalogMetricIds,
   listAlertSnapshotSeriesRefs,
+  collectAlertOperationMarkers,
   markAlertChartTriggers,
   resolveAlertConditionChartUnit,
   resolveAlertDetailChartUnit,
@@ -82,6 +83,10 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
     const [pageLoading, setPageLoading] = useState<boolean>(false);
     const tabs: TabItem[] = useAlertDetailTabs();
     const [eventData, setEventData] = useState<AlertEventItem[]>([]);
+    const operationMarkers = useMemo(
+      () => collectAlertOperationMarkers(eventData, EVENT_ACTION_MAP),
+      [eventData, EVENT_ACTION_MAP]
+    );
     const eventRequestIdRef = useRef(0);
     const timelineRef = useRef<ListRef | null>(null);
     const [timelineHeight, setTimelineHeight] = useState(200);
@@ -515,6 +520,7 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
                       chartUnit={chartUnit}
                       chartOverlay={chartOverlay}
                       conditionCharts={conditionCharts}
+                      operationMarkers={operationMarkers}
                     />
                   </Spin>
                 ) : (

@@ -2,6 +2,7 @@ from django.db import transaction
 from django.db.models import Count, ProtectedError, Q
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
@@ -51,6 +52,9 @@ class DataConnectionViewSet(AuthViewSet):
         queryset = self.filter_queryset(self.get_queryset())
         _, _, _, query = self.filter_by_group(queryset, request, request.user)
         queryset = queryset.filter(query).order_by(self.ordering)
+        from apps.operation_analysis.services.data_permission import filter_datasource_queryset
+
+        queryset = filter_datasource_queryset(request, queryset)
         return self._list(queryset)
 
     @HasPermission("data_source-View")
@@ -63,10 +67,16 @@ class DataConnectionViewSet(AuthViewSet):
 
     @HasPermission("data_source-Edit")
     def update(self, request, *args, **kwargs):
+        from apps.operation_analysis.services.data_permission import require_datasource_operate
+
+        require_datasource_operate(request, self.get_object())
         return super().update(request, *args, **kwargs)
 
     @HasPermission("data_source-Edit")
     def partial_update(self, request, *args, **kwargs):
+        from apps.operation_analysis.services.data_permission import require_datasource_operate
+
+        require_datasource_operate(request, self.get_object())
         return super().partial_update(request, *args, **kwargs)
 
     @HasPermission("data_source-Delete")
@@ -75,6 +85,9 @@ class DataConnectionViewSet(AuthViewSet):
         current_team = self._parse_current_team_cookie(request)
         if current_team not in (instance.groups or []):
             return drf_detail(oa_message("messages.connection_delete_denied", "无权删除当前数据连接"), status=status.HTTP_403_FORBIDDEN)
+        from apps.operation_analysis.services.data_permission import require_datasource_operate
+
+        require_datasource_operate(request, instance)
         try:
             return super().destroy(request, *args, **kwargs)
         except ProtectedError:
@@ -93,7 +106,20 @@ class DataConnectionViewSet(AuthViewSet):
     def references(self, request, *args, **kwargs):
         instance = self.get_object()
         current_team = self._parse_current_team_cookie(request)
-        if current_team not in (instance.groups or []):
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        if not self.get_has_permission(
+            request.user,
+            instance,
+            current_team,
+            is_check=True,
+            include_children=include_children,
+        ):
+            return drf_detail(oa_message("messages.connection_view_denied", "无权查看当前数据连接"), status=status.HTTP_403_FORBIDDEN)
+        from apps.operation_analysis.services.data_permission import require_datasource_view
+
+        try:
+            require_datasource_view(request, instance)
+        except PermissionDenied:
             return drf_detail(oa_message("messages.connection_view_denied", "无权查看当前数据连接"), status=status.HTTP_403_FORBIDDEN)
         queryset = visible_connection_references(instance, current_team)[:REFERENCE_SUMMARY_LIMIT]
         return Response(DataConnectionReferenceSerializer(queryset, many=True).data)
@@ -146,6 +172,9 @@ class DataConnectionViewSet(AuthViewSet):
         current_team = self._parse_current_team_cookie(request)
         if current_team not in (instance.groups or []):
             return drf_detail(oa_message("messages.connection_test_denied", "无权测试当前数据连接"), status=status.HTTP_403_FORBIDDEN)
+        from apps.operation_analysis.services.data_permission import require_datasource_operate
+
+        require_datasource_operate(request, instance)
         if not instance.is_active:
             return drf_detail(oa_message("messages.connection_disabled", "数据连接已停用"), status=status.HTTP_400_BAD_REQUEST)
 

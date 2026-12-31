@@ -1,7 +1,6 @@
 # 负责人交接产品决策记忆
 
 - 最近更新：2026-11-17
-- 当前规格：`specs/changes/cmdb-owner-handover/spec.md`
 
 ## 产品定位
 

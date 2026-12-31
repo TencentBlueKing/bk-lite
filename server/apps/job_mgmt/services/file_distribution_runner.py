@@ -10,7 +10,7 @@ from apps.core.logger import job_logger as logger
 from apps.job_mgmt.constants import CredentialSource, ExecutionStatus, ExecutorDriver, OSType, TargetSource
 from apps.job_mgmt.models import JobExecution, Target
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
-from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService, call_target_executor
+from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService, call_target_executor, run_in_pool_thread
 from apps.job_mgmt.services.execution_timeout_service import ExecutionTimeoutService
 from apps.job_mgmt.services.source_distribution_plan import split_target_files, write_path
 from apps.job_mgmt.services.source_target_file import is_unresolved_source_file
@@ -94,6 +94,7 @@ class FileDistributionRunner(ExecutionTaskBaseService):
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
                 futures = {
                     pool.submit(
+                        run_in_pool_thread,
                         self.distribute_file_to_target,
                         t,
                         execution.target_source,

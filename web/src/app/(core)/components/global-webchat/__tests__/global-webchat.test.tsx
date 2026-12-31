@@ -165,7 +165,7 @@ describe('GlobalWebChat', () => {
         userId: 'alice',
         teamId: '7',
         canManageAgents: true,
-        manageAgentsUrl: '/opspilot/studio',
+        manageAgentsUrl: '/opspilot/skill',
         platform: expect.objectContaining({
           applicationsUrl: '/api/proxy/opspilot/skill_channel/platform/',
           conversationRunsUrl: '/api/proxy/opspilot/conversation_runs',
@@ -345,7 +345,7 @@ describe('GlobalWebChat', () => {
     expect(initialize).toHaveBeenCalledWith(
       expect.objectContaining({
         canManageAgents: false,
-        manageAgentsUrl: '/opspilot/studio',
+        manageAgentsUrl: '/opspilot/skill',
       }),
       null,
     );

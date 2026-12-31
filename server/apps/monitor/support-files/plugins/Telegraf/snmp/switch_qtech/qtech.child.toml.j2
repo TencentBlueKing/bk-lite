@@ -93,6 +93,8 @@
 # ---- 风扇状态归一：0=normal→1(正常)，其余→2(异常)。共享盘 device_fan_state 约定 1=正常,>1=异常。----
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -101,6 +103,8 @@
 # ---- 电源状态归一：0=normal→1(正常)，其余(1 abnormal / 2 not available)→2(异常)。----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

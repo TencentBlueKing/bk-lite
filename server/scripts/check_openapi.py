@@ -155,7 +155,7 @@ def incompatibilities(old, new, path, request):
                 yield f"{path} {key} 收紧"
 
 
-# 经确认直接退役的路径与替代操作，见 specs/changes/openapi-governance/spec.md §5。
+# 经确认直接退役的路径与替代操作，见 docs/openapi-gateway/openapi-gateway.md 的趋势调用方与退役。
 RETIRED_ENDPOINTS = {"GET monitor/metrics/trend": "GET monitor/metrics/history"}
 
 
@@ -259,7 +259,7 @@ def inventory(current, baseline):
         "",
         f"本地注册 {len(current)} 项。以方法和完整相对路径区分，同名读写分别验收。旧列统计目标分支的结构检查问题数。",
         "批次 3 为监控试点，4A 为高风险操作和执行类模块，4B 为其余查询，5 为趋势迁移。",
-        "责任模块取自路径首段。内置名单表示 OpsPilot 有调用资格，实际调用人、外部服务和评审结论须另查。风险与验收证据见 [主规格](spec.md)。",
+        "责任模块取自路径首段。内置名单表示 OpsPilot 有调用资格，实际调用人、外部服务和评审结论须另查。风险与验收要求见仓库 docs/openapi-gateway/openapi-gateway.md。",
         "",
         "| 方法和路径 | 用途 | 类型 | 批次 | 权限位 | 内置名单 | 租户用例数 | 旧问题 | 本次结构检查 |",
         "| --- | --- | --- | --- | --- | --- | ---: | ---: | --- |",

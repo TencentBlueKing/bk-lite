@@ -1,5 +1,6 @@
 """PlaybookExecution 单测（_build_extra_vars 纯函数 + run / ansible 分支）"""
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -61,6 +62,14 @@ def _execution(**over):
     return JobExecution.objects.create(**defaults)
 
 
+def _playbook_snapshot():
+    """这些用例覆盖目标校验和提交。执行前先给出一份无压缩包的版本快照。"""
+    return patch(
+        "apps.job_mgmt.services.playbook_execution.resolve_playbook_archive",
+        return_value=SimpleNamespace(file=None, params=[]),
+    )
+
+
 class TestRun:
     def test_no_playbook_marks_failed(self):
         ex = _execution(playbook=None)
@@ -112,20 +121,20 @@ class TestExecutePlaybookViaAnsible:
     def test_no_target_ids_raises(self):
         pb = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
         ex = _execution(playbook=pb)
-        with pytest.raises(ValueError):
+        with _playbook_snapshot(), pytest.raises(ValueError, match="未找到有效的目标ID"):
             PlaybookExecution._execute_playbook_via_ansible(ex, [{}])
 
     def test_no_targets_found_raises(self):
         pb = Playbook.objects.create(name="p", version="v1.0.0", team=[1])
         ex = _execution(playbook=pb)
-        with pytest.raises(ValueError):
+        with _playbook_snapshot(), pytest.raises(ValueError, match="部分手动目标不存在"):
             PlaybookExecution._execute_playbook_via_ansible(ex, [{"target_id": 999999}])
 
     def test_happy_path_no_file_submits(self):
         t = _target()
         pb = Playbook.objects.create(name="p", version="v1.0.0", params=[], team=[1])
         ex = _execution(playbook=pb, target_list=[{"target_id": t.id}], status=ExecutionStatus.RUNNING)
-        with patch.object(PlaybookExecution, "_get_ansible_node", return_value="node-1"), patch(
+        with _playbook_snapshot(), patch.object(PlaybookExecution, "_get_ansible_node", return_value="node-1"), patch(
             "apps.job_mgmt.services.playbook_execution.AnsibleExecutor"
         ) as MExec:
             MExec.return_value.playbook.return_value = {"task_id": "x"}

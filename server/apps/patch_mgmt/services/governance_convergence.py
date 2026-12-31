@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 
 from django.db import transaction
 from django.db.models import Q
@@ -33,7 +34,10 @@ def _deadline(host, *, now=None):
         current = now or timezone.now()
         if task.execution_mode == "window" and task.execution_window_end and task.execution_window_end > current:
             return None
-        return host.created_at + timedelta(seconds=DISPATCH_TIMEOUT)
+        started = host.created_at
+        if task.parent_task_id and host.last_heartbeat_at and host.last_heartbeat_at > started:
+            started = host.last_heartbeat_at
+        return started + timedelta(seconds=DISPATCH_TIMEOUT)
     if host.stage in {"scanning", "installing", "rebooting"}:
         if host.stage_deadline_at:
             return host.stage_deadline_at
@@ -241,10 +245,15 @@ def reconcile_stale_history(
     before_id: int | None = None,
     target_ids: Iterable[int] | None = None,
     now=None,
+    continue_chain: bool = False,
 ) -> dict[str, object]:
-    """有界、幂等地把历史陈旧活动主机收敛为失败，不创建重跑任务。"""
+    """有界、幂等地把历史陈旧活动主机收敛为失败，不重跑已超时的主机。
+
+    continue_chain 供运行期调用：仍有治理时限的安装任务收口后，继续同批其他主机的
+    自动重启和验证。一次性对账命令不开启；没有时限的旧记录也不会触发。
+    """
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost
-    from apps.patch_mgmt.services.patch_execution_service import _finalize_task_status
+    from apps.patch_mgmt.services.patch_execution_service import _finalize_task_status, _run_terminal_followups
 
     current = now or timezone.now()
     bounded_limit = max(1, min(int(limit), 1000))
@@ -337,6 +346,9 @@ def reconcile_stale_history(
             changed_task_ids.add(host.task_id)
 
     for parent in GovernanceTask.objects.filter(pk__in=changed_task_ids):
-        _finalize_task_status(parent)
+        finished = _finalize_task_status(parent)
+        if finished and continue_chain and parent.task_type == GovernanceTaskType.INSTALL and parent.chain_deadline_at:
+            # 调用方可能还在事务里，提交后再创建并投递后续任务。
+            transaction.on_commit(partial(_run_terminal_followups, parent))
     result["changed"] = changed
     return result

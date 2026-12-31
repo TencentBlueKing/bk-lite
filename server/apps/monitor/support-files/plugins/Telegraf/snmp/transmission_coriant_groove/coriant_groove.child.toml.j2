@@ -104,7 +104,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["coriant_groove"]
+        instance_id = ["{{ instance_id }}"]
 # ---- 机框/板卡拆分：
 # 机框行 → device_temperature（sensor = shelf-<id>-inlet / shelf-<id>-outlet，celsius）；
 # 板卡行 → device_card（state：up(1)→1、down(2) 及其余→2）、device_temperature（sensor = card-<shelf>.<slot>，有有效温度时）、
@@ -178,4 +178,4 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["coriant_groove"]
+        instance_id = ["{{ instance_id }}"]

@@ -13,6 +13,7 @@ from apps.operation_analysis.constants.import_export import ObjectType
 from apps.operation_analysis.models.models import Architecture, Dashboard, Directory, Report, Screen, Topology
 from apps.operation_analysis.serializers.base_serializers import BaseFormatTimeSerializer
 from apps.operation_analysis.services.builtin_i18n import apply_canvas_representation, apply_directory_representation
+from apps.operation_analysis.services.data_permission import compute_instance_permissions
 from apps.operation_analysis.services.import_export.view_sets import drop_architecture_rectangle_bindings, normalize_canvas_view_sets_for_storage
 from apps.operation_analysis.services.report_view_sets import normalize_report_view_sets
 from apps.operation_analysis.services.user_messages import oa_message
@@ -35,7 +36,22 @@ def with_canvas_refresh_interval_kwargs(extra_kwargs: dict) -> dict:
     return {**extra_kwargs, "refresh_interval": CANVAS_REFRESH_INTERVAL_KWARGS}
 
 
-class DirectoryModelSerializer(BaseFormatTimeSerializer, AuthSerializer):
+class GroupsAuthPermissionMixin:
+    """运营分析对象用 groups 而不是 team 计算实例 permissions。"""
+
+    def get_permissions(self, instance):
+        rule_map = getattr(self, "rule_map", None) or {}
+        rules = {
+            "team": getattr(self, "auth_team", None) or [],
+            "instance": [{"id": pk, "permission": perm} for pk, perm in rule_map.items()],
+        }
+        computed = compute_instance_permissions(instance, rules)
+        if computed:
+            return computed
+        return ["View", "Operate"]
+
+
+class DirectoryModelSerializer(GroupsAuthPermissionMixin, BaseFormatTimeSerializer, AuthSerializer):
     permission_key = "directory"
 
     @staticmethod
@@ -113,6 +129,9 @@ class DirectoryModelSerializer(BaseFormatTimeSerializer, AuthSerializer):
             "build_in_key": {"read_only": True},
         }
 
+    def get_permissions(self, instance):
+        return ["View", "Operate"]
+
     def to_representation(self, instance):
         return apply_directory_representation(super().to_representation(instance), instance, self.context)
 
@@ -160,15 +179,6 @@ class DirectoryChainVisibilityMixin:
             )
 
 
-class BuiltinPermissionMixin:
-    """内置对象权限处理：内置对象只返回 View 权限"""
-
-    def get_permissions(self, instance):
-        if getattr(instance, "is_build_in", False):
-            return ["View"]
-        return super().get_permissions(instance)
-
-
 class CanvasRefreshIntervalSerializerMixin:
     def validate_refresh_interval(self, value):
         if value not in CANVAS_REFRESH_INTERVAL_MS:
@@ -176,7 +186,7 @@ class CanvasRefreshIntervalSerializerMixin:
         return value
 
 
-class CanvasObjectSerializer(DirectoryChainVisibilityMixin, BuiltinPermissionMixin, BaseFormatTimeSerializer, AuthSerializer):
+class CanvasObjectSerializer(DirectoryChainVisibilityMixin, GroupsAuthPermissionMixin, BaseFormatTimeSerializer, AuthSerializer):
     class Meta:
         fields = "__all__"
         extra_kwargs = {

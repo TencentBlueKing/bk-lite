@@ -80,7 +80,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["linksys"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["device_fan"]
@@ -99,7 +99,7 @@ def apply(metric):
     return None
 '''
     [processors.starlark.tagpass]
-        brand = ["linksys"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["device_psu"]
@@ -118,7 +118,7 @@ def apply(metric):
     return None
 '''
     [processors.starlark.tagpass]
-        brand = ["linksys"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["device"]
@@ -138,4 +138,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["linksys"]
+        instance_id = ["{{ instance_id }}"]

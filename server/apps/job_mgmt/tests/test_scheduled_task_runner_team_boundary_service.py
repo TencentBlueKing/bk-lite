@@ -1,6 +1,7 @@
 """定时执行在 runner 最终读取 Target 时保持团队凭据边界。"""
 
 import threading
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -65,6 +66,14 @@ def _assert_rejected(execution, executor):
     executor.assert_not_called()
 
 
+def _playbook_snapshot():
+    """团队边界用例覆盖目标授权。执行前先给出一份无压缩包的版本快照。"""
+    return patch(
+        "apps.job_mgmt.services.playbook_execution.resolve_playbook_archive",
+        return_value=SimpleNamespace(file=None, params=[]),
+    )
+
+
 def test_script_runner_rejects_target_moved_after_execution_snapshot():
     target = Target.objects.create(name="moved", ip="127.0.0.10", team=[1])
     execution = _scheduled_execution(JobType.SCRIPT, target)
@@ -88,7 +97,7 @@ def test_playbook_runner_rejects_target_moved_after_execution_snapshot():
     playbook = Playbook.objects.create(name="owned", team=[1])
     execution = _scheduled_execution(JobType.PLAYBOOK, target, playbook=playbook)
 
-    with patch.object(PlaybookExecution, "_get_ansible_node", return_value="node-1"), patch(
+    with _playbook_snapshot(), patch.object(PlaybookExecution, "_get_ansible_node", return_value="node-1"), patch(
         "apps.job_mgmt.services.playbook_execution.AnsibleExecutor"
     ) as executor:
         PlaybookExecution(execution.id).run()
@@ -173,7 +182,7 @@ def test_playbook_runner_keeps_same_team_scheduled_execution_compatible():
     playbook = Playbook.objects.create(name="owned", team=[1])
     execution = _scheduled_execution(JobType.PLAYBOOK, target, move_target=False, playbook=playbook)
 
-    with patch.object(PlaybookExecution, "_get_ansible_node", return_value="node-1"), patch(
+    with _playbook_snapshot(), patch.object(PlaybookExecution, "_get_ansible_node", return_value="node-1"), patch(
         "apps.job_mgmt.services.playbook_execution.AnsibleExecutor"
     ) as executor:
         executor.return_value.playbook.return_value = {"task_id": "accepted"}
@@ -203,6 +212,7 @@ def test_file_runner_keeps_same_team_scheduled_execution_compatible():
     )
 
     with patch("apps.job_mgmt.services.file_distribution_runner.Executor") as executor:
+        executor.return_value.execute_ssh.return_value = {"success": True, "result": "success"}
         executor.return_value.download_to_remote.return_value = {"success": True}
         FileDistributionRunner(execution.id).run()
 

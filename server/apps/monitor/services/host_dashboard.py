@@ -144,6 +144,9 @@ RANGE_METRIC_SPECS: dict[str, dict[str, Any]] = {
 
 EMPTY_SNAPSHOT = {
     "host_count": 0,
+    "cpu_host_count": 0,
+    "memory_host_count": 0,
+    "disk_host_count": 0,
     "avg_cpu": None,
     "avg_memory": None,
     "avg_disk": None,
@@ -391,7 +394,7 @@ def empty_host_snapshot(*, host_count: int = 0) -> dict[str, Any]:
     return snapshot
 
 
-def average_host_series(folded: dict[str, list[list[float]]] | None) -> float | None:
+def average_host_series(folded: dict[str, list[list[float]]] | None) -> tuple[float | None, int]:
     """先取每台主机窗口内采样均值，再对有数据的主机取均值。"""
     host_means: list[float] = []
     for points in (folded or {}).values():
@@ -400,8 +403,8 @@ def average_host_series(folded: dict[str, list[list[float]]] | None) -> float | 
             continue
         host_means.append(sum(numbers) / len(numbers))
     if not host_means:
-        return None
-    return round(sum(host_means) / len(host_means), 2)
+        return None, 0
+    return round(sum(host_means) / len(host_means), 2), len(host_means)
 
 
 def build_windowed_host_averages(
@@ -424,7 +427,7 @@ def build_windowed_host_averages(
             instances=counted,
             step=step,
         )
-        snapshot[field_name] = average_host_series(folded)
+        snapshot[field_name], snapshot[f"{metric_type}_host_count"] = average_host_series(folded)
     return snapshot
 
 
@@ -459,6 +462,9 @@ def build_host_resource_snapshot(
     max_memory, max_memory_host = _max_row(memory_rows)
     return {
         "host_count": host_count,
+        "cpu_host_count": len(cpu_rows),
+        "memory_host_count": len(memory_rows),
+        "disk_host_count": len(disk_rows),
         "avg_cpu": _average(cpu_rows),
         "avg_memory": _average(memory_rows),
         "avg_disk": _average(disk_rows),

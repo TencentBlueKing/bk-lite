@@ -6,6 +6,7 @@ from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.cmdb.services import rack_room
+from apps.cmdb.utils.permission_util import InstanceCountPermission
 
 VIEWS = "apps.cmdb.views.instance"
 
@@ -565,11 +566,14 @@ class TestListServerRooms:
 class TestGetRoomListNatsHandler:
     """NATS handler ``get_room_list`` 应：
     1. 返回与其他选项源一致的信封 ``{"result": True, "data": [...]}``
-    2. 走 ``_build_nats_permission_map`` 构造 permission_map 并透传给 list_server_rooms
+    2. 走 ``_build_nats_instance_count_permission`` 构造 permission_map 并透传给 list_server_rooms
     """
 
     @patch("apps.cmdb.nats.nats.rack_room.list_server_rooms")
-    @patch("apps.cmdb.nats.nats._build_nats_permission_map", return_value={"10": {}})
+    @patch(
+        "apps.cmdb.nats.nats._build_nats_instance_count_permission",
+        return_value=InstanceCountPermission(permissions_map={"10": {}}),
+    )
     def test_returns_items_envelope(self, mock_perm_map, mock_list_rooms):
         from apps.cmdb.nats import nats
 
@@ -596,7 +600,10 @@ class TestGetRoomListNatsHandler:
         }
 
     @patch("apps.cmdb.nats.nats.rack_room.list_server_rooms")
-    @patch("apps.cmdb.nats.nats._build_nats_permission_map", return_value={"10": {}})
+    @patch(
+        "apps.cmdb.nats.nats._build_nats_instance_count_permission",
+        return_value=InstanceCountPermission(permissions_map={"10": {}}),
+    )
     def test_passes_permission_map_to_list_server_rooms(self, mock_perm_map, mock_list_rooms):
         from apps.cmdb.nats import nats
 
@@ -607,15 +614,35 @@ class TestGetRoomListNatsHandler:
         assert kwargs["user_info"] == {"team": 1, "user": "alice"}
 
     @patch("apps.cmdb.nats.nats.rack_room.list_server_rooms")
-    @patch("apps.cmdb.nats.nats._build_nats_permission_map", return_value=None)
+    @patch("apps.cmdb.nats.nats._build_nats_instance_count_permission", return_value=None)
     def test_handles_none_permission_map(self, mock_perm_map, mock_list_rooms):
-        """_build_nats_permission_map 返回 None 时不阻断（list_server_rooms 内部兜底空 dict）。"""
+        """权限构建返回 None 时不阻断（list_server_rooms 内部兜底空 dict）。"""
         from apps.cmdb.nats import nats
 
         mock_list_rooms.return_value = []
         nats.get_room_list(user_info={"team": 1})
         kwargs = mock_list_rooms.call_args.kwargs
         assert kwargs["permission_map"] == {}
+
+    @patch("apps.cmdb.nats.nats.rack_room.list_server_rooms")
+    @patch("apps.cmdb.nats.nats._build_nats_permission_map", return_value={"10": {}})
+    @patch("apps.cmdb.nats.nats._build_nats_instance_count_permission")
+    def test_uses_server_room_leaf_permission(self, mock_count_perm, mock_perm_map, mock_list_rooms):
+        from apps.cmdb.nats import nats
+
+        del mock_perm_map
+        mock_count_perm.return_value = InstanceCountPermission(
+            permissions_map={"10": {}},
+            permission_by_model={
+                "server_room": {"10": {"inst_names": ["room-a"]}},
+                "host": {"10": {}},
+            },
+            fallback_permissions_map={"10": {}},
+        )
+        mock_list_rooms.return_value = []
+        nats.get_room_list(user_info={"team": 1, "user": "alice"})
+        kwargs = mock_list_rooms.call_args.kwargs
+        assert kwargs["permission_map"] == {"10": {"inst_names": ["room-a"]}}
 
 
 @pytest.mark.unit

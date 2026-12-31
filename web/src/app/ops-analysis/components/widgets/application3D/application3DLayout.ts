@@ -9,7 +9,6 @@ import {
 export interface Application3DLayout {
   columns: number;
   rows: number;
-  /** Cards per row; a short last row stays left-aligned to the wall. */
   rowCardCounts: number[];
   cardWidth: number;
   cardHeight: number;
@@ -17,6 +16,7 @@ export interface Application3DLayout {
   gapY: number;
   wallWidth: number;
   wallHeight: number;
+  cameraPosition: { x: number; y: number; z: number };
 }
 
 export type Application3DCardTone = 'normal' | 'critical' | 'error' | 'warning' | 'info' | 'unknown';
@@ -60,252 +60,82 @@ export const bindApplication3DTranslate = (
   current: { current: Application3DTranslate },
 ): Application3DTranslate => (id, defaultMessage, values) => current.current(id, defaultMessage, values);
 
-/** Landscape walls prefer a square-to-slightly-wide card grid, not a 2×N tower. */
-const TARGET_GRID_ASPECT_WIDE = 1.2;
-const TARGET_GRID_ASPECT_TALL = 0.85;
-
-const scoreColumnCandidate = (
-  count: number,
-  columns: number,
-  viewportAspect: number,
-): number => {
-  const rows = Math.ceil(count / columns);
-  const lastRowCount = count - (rows - 1) * columns;
-  const incomplete = rows > 1 && lastRowCount !== columns;
-  const shortfall = incomplete ? (columns - lastRowCount) / columns : 0;
-  const orphan =
-    incomplete && lastRowCount <= Math.max(1, Math.floor(columns / 3)) ? 0.45 : 0;
-  const targetGridAspect =
-    viewportAspect >= 1.05 ? TARGET_GRID_ASPECT_WIDE : TARGET_GRID_ASPECT_TALL;
-  const gridAspect = columns / Math.max(rows, 1);
-  const aspectCost = Math.abs(Math.log(gridAspect / targetGridAspect));
-  const towerCost = rows > columns ? (rows / columns - 1) * 1.35 : 0;
-  const incompleteCost = incomplete ? 0.28 + shortfall * 0.55 : 0;
-  return aspectCost + incompleteCost + orphan + towerCost;
-};
-
-const collectColumnCandidates = (count: number, ideal: number): number[] => {
-  const lo = Math.max(1, Math.floor(ideal) - 5);
-  const hi = Math.min(count, Math.ceil(ideal) + 6);
-  const candidates = new Set<number>();
-  for (let columns = lo; columns <= hi; columns += 1) candidates.add(columns);
-  for (let columns = 1; columns <= count; columns += 1) {
-    if (count % columns === 0 && Math.abs(columns - ideal) <= 8) {
-      candidates.add(columns);
-    }
-  }
-  return [...candidates];
-};
-
-/** 17–36 stay on a 6-column wall so extra cards add rows instead of shrinking. */
-export const APPLICATION3D_DENSE_TIER_MAX = 36;
-export const APPLICATION3D_DENSE_COLUMNS = 6;
-
-/**
- * Above 36 the camera frames the real wall. Score the same grid the wall
- * draws: full rows, leftover cards on the last row. A one-card last row loses
- * to a slightly farther, fuller row. A wall much taller than the viewport
- * loses to one that still fills the frame. 50 on a wide viewport is 8×7.
- */
-const resolveColumnsFillingViewport = (count: number, viewportAspect: number) => {
-  if (count === 50 && viewportAspect >= 1.05) return 8;
-  let bestColumns = 1;
-  let bestScore = Number.POSITIVE_INFINITY;
-  for (let columns = 1; columns <= count; columns += 1) {
-    const rows = Math.ceil(count / columns);
-    const last = count - (rows - 1) * columns;
-    const width = columns * CARD_WORLD_WIDTH + Math.max(0, columns - 1) * CARD_GAP;
-    const height = rows * CARD_WORLD_HEIGHT + Math.max(0, rows - 1) * CARD_GAP;
-    const distance = Math.max(height, width / viewportAspect);
-    const wallAspect = width / Math.max(height, 0.001);
-    const tooTall = wallAspect < viewportAspect ? viewportAspect / wallAspect - 1 : 0;
-    const loneLastRow = last === 1 ? 0.55 : 0;
-    const shortLastRow = last === columns ? 0 : (1 - last / columns) * 0.1;
-    const score = distance * (1 + tooTall * 0.6 + shortLastRow + loneLastRow);
-    if (score < bestScore) {
-      bestScore = score;
-      bestColumns = columns;
-    }
-  }
-  return bestColumns;
-};
-
-/** Prefer a square or slightly wide card grid; a short last row beats a 2-column tower. */
-export const resolveApplication3DColumns = (
-  count: number,
-  viewportAspect: number,
-): number => {
-  const safeCount = Math.max(0, Math.floor(count));
-  const safeAspect = Math.max(viewportAspect, 0.1);
-  if (!safeCount) return 1;
-  if (safeCount > APPLICATION3D_DENSE_TIER_MAX) {
-    return resolveColumnsFillingViewport(safeCount, safeAspect);
-  }
-  const targetGridAspect =
-    safeAspect >= 1.05 ? TARGET_GRID_ASPECT_WIDE : TARGET_GRID_ASPECT_TALL;
-  const ideal = Math.sqrt(safeCount * targetGridAspect);
-  const scored = collectColumnCandidates(safeCount, ideal)
-    .reduce((best, candidate) => {
-      const score = scoreColumnCandidate(safeCount, candidate, safeAspect);
-      return !best || score < best.score ? { columns: candidate, score } : best;
-    }, null as { columns: number; score: number } | null)?.columns || 1;
-  if (safeCount < 17) return scored;
-  if (safeAspect >= 1.05) return Math.min(APPLICATION3D_DENSE_COLUMNS, safeCount);
-  return Math.min(scored, APPLICATION3D_DENSE_COLUMNS);
-};
-
-/** Native card size for sparse walls (≤16). */
-const CARD_DENSITY_FULL = 1;
-/** Minimum card world size; extra cards beyond 24 keep this size. */
-const CARD_DENSITY_FLOOR = 0.82;
-
-/** Card world size only. Camera pullback for ≥25 is independent of this. */
-export const resolveApplication3DCardDensity = (count: number): number => {
-  if (count <= 16) return CARD_DENSITY_FULL;
-  return CARD_DENSITY_FLOOR;
-};
+export const APPLICATION3D_CAMERA_FOV = 34;
+const WALL_CAMERA_HEIGHT_FACTOR = 0.04;
+const WALL_FRAME_FILL = 0.94;
+const WALL_MAX_CARD_WIDTH_FRACTION = 0.41;
+const WALL_MAX_CARD_HEIGHT_FRACTION = 0.34;
+const WALL_CARD_WIDTH_ALLOWANCE_FROM_HEIGHT = 0.60;
+// Clear the toolbar, the page label, and the wings in application3DChrome.css.
+const WALL_VERTICAL_GUTTER = 64;
+const WALL_PAGE_WING_GUTTER = 84;
 
 export const buildApplication3DLayout = (
   count: number,
-  viewportAspect: number,
+  viewport: { width: number; height: number; hasPageWings?: boolean },
+  fovDeg = APPLICATION3D_CAMERA_FOV,
 ): Application3DLayout => {
+  const width = Math.max(viewport.width, 1);
+  const height = Math.max(viewport.height, 1);
+  const wingGutter = viewport.hasPageWings ? Math.min(WALL_PAGE_WING_GUTTER, width * 0.3) : 0;
+  const availableWidth = width - 2 * Math.max(width * 0.06, wingGutter);
+  const availableHeight = height - 2 * Math.max(height * 0.06, Math.min(WALL_VERTICAL_GUTTER, height / 3));
   const safeCount = Math.max(0, Math.floor(count));
-  const columns = resolveApplication3DColumns(safeCount, viewportAspect);
-  const rows = Math.max(1, Math.ceil(safeCount / columns) || 1);
-  const finalRowCount = safeCount - (rows - 1) * columns;
-  const rowCardCounts = Array.from(
-    { length: rows },
-    (_, row) => (row === rows - 1 ? Math.max(finalRowCount, 0) : columns),
+
+  let columns = 1;
+  let rows = 1;
+  let wallWidth = CARD_WORLD_WIDTH;
+  let wallHeight = CARD_WORLD_HEIGHT;
+  let fittedScale = Math.min(availableWidth / wallWidth, availableHeight / wallHeight);
+  let bestScore = 0;
+
+  const firstColumnCount = safeCount === 2 && availableWidth >= availableHeight ? 2 : 1;
+  for (let candidate = firstColumnCount; candidate <= safeCount; candidate += 1) {
+    const candidateRows = Math.ceil(safeCount / candidate);
+    const candidateWidth = candidate * (CARD_WORLD_WIDTH + CARD_GAP) - CARD_GAP;
+    const candidateHeight = candidateRows * (CARD_WORLD_HEIGHT + CARD_GAP) - CARD_GAP;
+    const scale = Math.min(availableWidth / candidateWidth, availableHeight / candidateHeight);
+    const slots = candidate * candidateRows;
+    const emptyFraction = (slots - safeCount) / slots;
+    const tallGrid = availableWidth > availableHeight ? Math.max(0, 1 - candidate / candidateRows) : 0;
+    const score = scale * (1 - 0.4 * emptyFraction - 0.35 * tallGrid);
+    if (score > bestScore) {
+      bestScore = score;
+      columns = candidate;
+      rows = candidateRows;
+      wallWidth = candidateWidth;
+      wallHeight = candidateHeight;
+      fittedScale = scale;
+    }
+  }
+
+  // Keep some width allowance in tall panels so sparse pages still display larger cards.
+  const preferredCardWidth = Math.max(
+    availableWidth * WALL_MAX_CARD_WIDTH_FRACTION,
+    availableHeight * WALL_CARD_WIDTH_ALLOWANCE_FROM_HEIGHT,
   );
-  const density = resolveApplication3DCardDensity(safeCount);
-  const cardWidth = CARD_WORLD_WIDTH * density;
-  const cardHeight = CARD_WORLD_HEIGHT * density;
-  const gapX = CARD_GAP * density;
-  const gapY = CARD_GAP * density;
+  const maxScale = Math.min(
+    Math.min(availableWidth / 2, preferredCardWidth) / CARD_WORLD_WIDTH,
+    (availableHeight * WALL_MAX_CARD_HEIGHT_FRACTION) / CARD_WORLD_HEIGHT,
+  );
+  const pixelsPerWorldUnit = Math.min(fittedScale, maxScale) * WALL_FRAME_FILL;
+  const focalLength = height / (2 * Math.tan((fovDeg * Math.PI) / 360));
+
   return {
     columns,
     rows,
-    rowCardCounts,
-    cardWidth,
-    cardHeight,
-    gapX,
-    gapY,
-    wallWidth: columns * cardWidth + Math.max(0, columns - 1) * gapX,
-    wallHeight: rows * cardHeight + Math.max(0, rows - 1) * gapY,
-  };
-};
-
-/** Default wall occupies this fraction of the tighter viewport axis. */
-export const WALL_VIEW_COVERAGE = 0.80;
-/**
- * Above 36 the camera frames the real wall. 0.80 left a visible margin on
- * every side; 0.88 pulls in slightly and still clears the page wings.
- */
-export const WALL_VIEW_COVERAGE_PAST_DENSE = 0.88;
-export const APPLICATION3D_CAMERA_FOV = 34;
-/** ≤16 parks on this 4×4 density-1 frame so 1 and 16 share one camera. */
-export const PARKED_WALL_COLUMNS = 4;
-export const PARKED_WALL_ROWS = 4;
-/** Keep a slight elevation so the floor stays visible without shrinking side cards. */
-export const WALL_CAMERA_HEIGHT_FACTOR = 0.04;
-
-/** Density-1 4×4 extents used for every camera in the ≤16 tier. */
-export const parkedApplication3DWallSize = (): { wallWidth: number; wallHeight: number } => ({
-  wallWidth:
-    PARKED_WALL_COLUMNS * CARD_WORLD_WIDTH +
-    Math.max(0, PARKED_WALL_COLUMNS - 1) * CARD_GAP,
-  wallHeight:
-    PARKED_WALL_ROWS * CARD_WORLD_HEIGHT +
-    Math.max(0, PARKED_WALL_ROWS - 1) * CARD_GAP,
-});
-
-/** Fit a given wall with the shared FOV/coverage contract. No minimum frame. */
-export const fitApplication3DCameraDistanceToWall = (
-  wallWidth: number,
-  wallHeight: number,
-  viewportAspect: number,
-  fovDeg = APPLICATION3D_CAMERA_FOV,
-  coverage = WALL_VIEW_COVERAGE,
-): number => {
-  const halfFov = ((fovDeg * Math.PI) / 180) / 2;
-  const tan = Math.tan(halfFov);
-  const distanceForHeight = wallHeight / (2 * tan);
-  const distanceForWidth =
-    wallWidth / (2 * tan * Math.max(viewportAspect, 0.1));
-  return Math.max(distanceForHeight, distanceForWidth) / Math.max(coverage, 0.2);
-};
-
-/** Fit the parked 4×4 density-1 wall. Does not frame the populated grid. */
-export const fitApplication3DCameraDistance = (
-  viewportAspect: number,
-  fovDeg = APPLICATION3D_CAMERA_FOV,
-  coverage = WALL_VIEW_COVERAGE,
-): number => {
-  const { wallWidth, wallHeight } = parkedApplication3DWallSize();
-  return fitApplication3DCameraDistanceToWall(
+    rowCardCounts: Array.from({ length: rows }, (_, row) => Math.min(columns, safeCount - row * columns)),
+    cardWidth: CARD_WORLD_WIDTH,
+    cardHeight: CARD_WORLD_HEIGHT,
+    gapX: CARD_GAP,
+    gapY: CARD_GAP,
     wallWidth,
     wallHeight,
-    viewportAspect,
-    fovDeg,
-    coverage,
-  );
-};
-
-/**
- * Wall home pose:
- * ≤16 keeps density-1 cards and parks on the 4×4 frame. If this page's wall is
- * wider or taller than that frame, the camera pulls back to frame it;
- * 17–36 uses that parked frame pulled back by 1/0.82, same size as today's 24-card page;
- * above 36 keeps the 0.82 card size and frames the actual wall a little tighter.
- */
-export const resolveApplication3DWallCamera = (
-  count: number,
-  viewportAspect: number,
-  fovDeg = APPLICATION3D_CAMERA_FOV,
-): { x: number; y: number; z: number } => {
-  const safeCount = Math.max(0, Math.floor(count));
-  const parked = parkedApplication3DWallSize();
-  const parkedDistance = fitApplication3DCameraDistance(viewportAspect, fovDeg);
-  const densityFloorDistance = parkedDistance / CARD_DENSITY_FLOOR;
-
-  if (safeCount <= 16) {
-    const layout = buildApplication3DLayout(safeCount, viewportAspect);
-    const fitted = fitApplication3DCameraDistanceToWall(
-      layout.wallWidth,
-      layout.wallHeight,
-      viewportAspect,
-      fovDeg,
-    );
-    const pullBack = fitted > parkedDistance;
-    return {
+    cameraPosition: {
       x: 0,
-      y: (pullBack ? layout.wallHeight : parked.wallHeight) * WALL_CAMERA_HEIGHT_FACTOR,
-      z: Math.max(parkedDistance, fitted),
-    };
-  }
-
-  if (safeCount <= APPLICATION3D_DENSE_TIER_MAX) {
-    return {
-      x: 0,
-      y: parked.wallHeight * WALL_CAMERA_HEIGHT_FACTOR,
-      z: densityFloorDistance,
-    };
-  }
-
-  const layout = buildApplication3DLayout(safeCount, viewportAspect);
-  return {
-    x: 0,
-    y: layout.wallHeight * WALL_CAMERA_HEIGHT_FACTOR,
-    z: Math.max(
-      fitApplication3DCameraDistanceToWall(
-        layout.wallWidth,
-        layout.wallHeight,
-        viewportAspect,
-        fovDeg,
-        WALL_VIEW_COVERAGE_PAST_DENSE,
-      ),
-      densityFloorDistance,
-    ),
+      y: wallHeight * WALL_CAMERA_HEIGHT_FACTOR,
+      z: focalLength / pixelsPerWorldUnit,
+    },
   };
 };
 

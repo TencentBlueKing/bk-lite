@@ -5,7 +5,6 @@ import {
   paginateApplication3DWallItems,
   planApplication3DWallPages,
   resolveApplication3DWallPageAfterRefresh,
-  resolveApplication3DWallLayoutCount,
   sortApplication3DWallItems,
 } from '../application3DWallPaging';
 
@@ -137,11 +136,20 @@ describe('application3D wall paging', () => {
     expect(single.hasNext).toBe(false);
   });
 
-  it('locks the 24-card layout frame while the wall is paginated', () => {
-    expect(resolveApplication3DWallLayoutCount(5, 3)).toBe(24);
-    expect(resolveApplication3DWallLayoutCount(24, 2)).toBe(24);
-    expect(resolveApplication3DWallLayoutCount(10, 1)).toBe(10);
-    expect(resolveApplication3DWallLayoutCount(0, 0)).toBe(0);
+  it.each([false, true])('returns exactly 24 + 2 actual applications with alarm pages = %s', (alarmPagesEnabled) => {
+    const applications = Array.from({ length: 26 }, (_, index) => {
+      const number = String(index + 1).padStart(2, '0');
+      return item(`a-${number}`, `系统${number}`, health({ state: 'alarming' }));
+    });
+    const config = { alarmPagesEnabled, alarmPageSize: 24, pageSize: 24 };
+    const first = planApplication3DWallPages(applications, 1, config);
+    const last = planApplication3DWallPages(applications, 2, config);
+
+    expect(first).toMatchObject({ page: 1, totalPages: 2, hasPrev: false, hasNext: true });
+    expect(first.pageItems).toHaveLength(24);
+    expect(last).toMatchObject({ page: 2, totalPages: 2, hasPrev: true, hasNext: false });
+    expect(last.pageItems.map((entry) => entry.id)).toEqual(['a-25', 'a-26']);
+    expect([...first.pageItems, ...last.pageItems]).toEqual(applications);
   });
 
   it('keeps one queue and the 24-card page when alarm pages are off', () => {
@@ -154,7 +162,6 @@ describe('application3D wall paging', () => {
     const plan = planApplication3DWallPages([normal, unknown, alarming], 1);
     expect(plan.pageItems.map((entry) => entry.id)).toEqual(['a', 'u', 'n']);
     expect(plan.section).toBe('rest');
-    expect(plan.layoutCount).toBe(3);
   });
 
   it('puts only alarming systems on leading pages and does not backfill the last alarm page', () => {
@@ -177,19 +184,16 @@ describe('application3D wall paging', () => {
     const first = planApplication3DWallPages([...normals, unknown, ...alarms], 1, config);
     expect(first.section).toBe('alarm');
     expect(first.pageItems.map((entry) => entry.id)).toEqual(['a-2', 'a-1']);
-    expect(first.layoutCount).toBe(2);
     expect(first.totalPages).toBe(4);
 
     const second = planApplication3DWallPages([...normals, unknown, ...alarms], 2, config);
     expect(second.section).toBe('alarm');
     expect(second.pageItems.map((entry) => entry.id)).toEqual(['a-0']);
-    expect(second.layoutCount).toBe(2);
     expect(second.pageItems.map((entry) => entry.id)).not.toContain('u');
 
     const third = planApplication3DWallPages([...normals, unknown, ...alarms], 3, config);
     expect(third.section).toBe('rest');
     expect(third.pageItems.map((entry) => entry.id)).toEqual(['u', 'n-0', 'n-1']);
-    expect(third.layoutCount).toBe(3);
   });
 
   it('starts on the rest section when nothing is alarming', () => {
@@ -205,7 +209,7 @@ describe('application3D wall paging', () => {
     expect(plan.totalPages).toBe(1);
   });
 
-  it('sizes a one-page section to the cards it has and locks a short later page to the section size', () => {
+  it('exposes only the applications present in each section page', () => {
     const alarms = [item('a', '告警', health({
       state: 'alarming',
       highestSeverity: { id: 'error', label: '错误', rank: 300, color: 'danger' },
@@ -218,13 +222,12 @@ describe('application3D wall paging', () => {
     const config = { alarmPagesEnabled: true, alarmPageSize: 24, pageSize: 2 };
     const alarmPage = planApplication3DWallPages([...alarms, ...normals], 1, config);
     expect(alarmPage.sectionPageCount).toBe(1);
-    expect(alarmPage.layoutCount).toBe(1);
+    expect(alarmPage.pageItems).toEqual(alarms);
 
     const lastRest = planApplication3DWallPages([...alarms, ...normals], 4, config);
     expect(lastRest.section).toBe('rest');
     expect(lastRest.pageItems).toHaveLength(1);
     expect(lastRest.sectionPageCount).toBe(3);
-    expect(lastRest.layoutCount).toBe(2);
   });
 
   it('stays in the rest section when a refresh adds an alarm page in front', () => {

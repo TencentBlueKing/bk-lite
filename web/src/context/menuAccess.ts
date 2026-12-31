@@ -6,6 +6,20 @@ export interface RoutePermissions {
 
 const normalizeMenuUrl = (url: string) => url.replace(/\/+$/, '') || '/';
 
+export const hideOpsPilotStudio = (menus: MenuItem[]): MenuItem[] =>
+  menus.map((item) => {
+    if (item.isDirectory) {
+      const children = hideOpsPilotStudio(item.children ?? []);
+      const first = children.find(child => child.url && !child.isNotMenuItem);
+      return first
+        ? { ...item, children, url: first.url, icon: first.icon || item.icon }
+        : { ...item, children, isNotMenuItem: true };
+    }
+    return item.url && normalizeMenuUrl(item.url.split(/[?#]/, 1)[0]) === '/opspilot/studio'
+      ? { ...item, isNotMenuItem: true }
+      : item;
+  });
+
 export const collectMenuUrls = (menus: MenuItem[], acc: string[] = []): string[] => {
   menus.forEach((item) => {
     if (item.url) {

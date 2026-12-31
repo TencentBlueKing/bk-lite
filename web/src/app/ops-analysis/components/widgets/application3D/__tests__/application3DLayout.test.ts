@@ -3,22 +3,14 @@ import {
   APPLICATION3D_CAMERA_FOV,
   bindApplication3DTranslate,
   buildApplication3DLayout,
-  fitApplication3DCameraDistance,
-  fitApplication3DCameraDistanceToWall,
   formatApplication3DCardTitle,
   formatApplication3DHostCoverage,
   formatApplicationAlarmBadge,
   formatDegradedText,
-  parkedApplication3DWallSize,
   resolveApplication3DBadge,
-  resolveApplication3DCardDensity,
   resolveApplication3DCardVisual,
-  resolveApplication3DWallCamera,
   shouldShowApplication3DAlertBadge,
   UNKNOWN_STATUS_BADGE,
-  WALL_CAMERA_HEIGHT_FACTOR,
-  WALL_VIEW_COVERAGE,
-  WALL_VIEW_COVERAGE_PAST_DENSE,
   type Application3DTranslate,
 } from '../application3DLayout';
 import {
@@ -37,67 +29,56 @@ import {
 } from '../application3DCardStyle';
 
 describe('application3D layout', () => {
-  it('picks columns from the card count instead of a 16-card cap', () => {
-    const wide = buildApplication3DLayout(16, 2);
-    const tall = buildApplication3DLayout(16, 0.6);
-    expect(wide.columns * wide.rows).toBeGreaterThanOrEqual(16);
-    expect(tall.columns * tall.rows).toBeGreaterThanOrEqual(16);
-    const denseWide = buildApplication3DLayout(20, 2);
-    const denseTall = buildApplication3DLayout(20, 0.6);
-    expect(denseWide.columns * denseWide.rows).toBeGreaterThanOrEqual(20);
-    expect(denseTall.columns * denseTall.rows).toBeGreaterThanOrEqual(20);
-    expect(denseWide.columns).toBeGreaterThan(4);
-  });
-
-  it('keeps mid-size landscape walls close to square or slightly wide, not a 2-column tower', () => {
-    for (const count of [20, 22, 26]) {
-      const layout = buildApplication3DLayout(count, 1.78);
-      expect(layout.columns).toBeGreaterThanOrEqual(4);
-      expect(layout.columns).toBeGreaterThanOrEqual(layout.rows - 1);
-      expect(layout.columns / layout.rows).toBeGreaterThanOrEqual(0.7);
-      expect(layout.columns / layout.rows).toBeLessThanOrEqual(2);
+  it('accounts for every current-page card across wide and narrow layouts', () => {
+    const viewports = [{ width: 1920, height: 1000 }, { width: 720, height: 1000 }];
+    for (const viewport of viewports) {
+      for (const count of [2, 8, 24, 36, 50, 200, 500]) {
+        const layout = buildApplication3DLayout(count, viewport);
+        expect(layout.rowCardCounts).toHaveLength(layout.rows);
+        expect(layout.rowCardCounts.reduce((sum, cards) => sum + cards, 0)).toBe(count);
+        expect(layout.rowCardCounts.every((cards) => cards > 0 && cards <= layout.columns)).toBe(true);
+      }
     }
   });
 
-  it('lets a wide 16-card wall stay 4×4 when that matches the viewport', () => {
-    const layout = buildApplication3DLayout(16, 1.84);
-    expect(layout.columns).toBe(4);
-    expect(layout.rows).toBe(4);
-    expect(layout.rowCardCounts).toEqual([4, 4, 4, 4]);
+  it('renders fewer cards larger on the same wide display, with two cards side by side', () => {
+    const viewport = { width: 1920, height: 1000 };
+    const [single, few, some, full] = [1, 2, 8, 24].map((count) => buildApplication3DLayout(count, viewport));
+    const focalLength = viewport.height / (2 * Math.tan((APPLICATION3D_CAMERA_FOV * Math.PI) / 360));
+    const screenWidth = ({ cardWidth, cameraPosition }: ReturnType<typeof buildApplication3DLayout>) =>
+      (cardWidth * focalLength) / cameraPosition.z;
+
+    expect(few.rowCardCounts).toEqual([2]);
+    expect(screenWidth(single)).toBeLessThan(viewport.width * 0.36);
+    expect(screenWidth(few)).toBeLessThan(viewport.width * 0.36);
+    expect(screenWidth(few)).toBeGreaterThan(screenWidth(some));
+    expect(screenWidth(some)).toBeGreaterThan(screenWidth(full));
+    // The previous design at 1920×1000 showed cards about 362 px and 243 px wide.
+    expect(screenWidth(some)).toBeGreaterThan(362);
+    expect(screenWidth(full)).toBeGreaterThanOrEqual(243);
   });
 
-  it('keeps 8 cards on even rows instead of a 3-3-2 hole', () => {
-    const layout = buildApplication3DLayout(8, 1.84);
-    expect(layout.columns * layout.rows).toBe(8);
-    expect(layout.rowCardCounts.every((count) => count === layout.columns)).toBe(true);
-    expect(layout.columns).toBe(4);
-    expect(layout.rows).toBe(2);
+  it.each([
+    { width: 1422, height: 798 },
+    { width: 1920, height: 1080 },
+    { width: 1422, height: 798, hasPageWings: true },
+  ])('places two cards side by side on a landscape stage at $width × $height', (viewport) => {
+    expect(buildApplication3DLayout(2, viewport).rowCardCounts).toEqual([2]);
   });
 
-  it('prefers a fuller last row over a single leftover card', () => {
-    const layout = buildApplication3DLayout(7, 1.84);
-    const last = layout.rowCardCounts[layout.rowCardCounts.length - 1];
-    expect(last).toBeGreaterThan(1);
-    expect(last).toBeLessThanOrEqual(layout.columns);
+  it('selects fewer columns for the same dense page in a narrow display', () => {
+    const wide = buildApplication3DLayout(24, { width: 1920, height: 1000, hasPageWings: true });
+    const narrow = buildApplication3DLayout(24, { width: 620, height: 1000, hasPageWings: true });
+    expect(narrow.columns).toBeLessThan(wide.columns);
+    expect(narrow.rows).toBeGreaterThan(wide.rows);
   });
 
-  it('floors card size at the 17–24 density so extra cards do not shrink further', () => {
-    const few = buildApplication3DLayout(6, 1.6);
-    const seventeen = buildApplication3DLayout(17, 1.6);
-    const twentyFour = buildApplication3DLayout(24, 1.6);
-    const twentyFive = buildApplication3DLayout(25, 1.6);
-    const fortyEight = buildApplication3DLayout(48, 1.6);
-    const eighty = buildApplication3DLayout(80, 1.6);
-    const dense = buildApplication3DLayout(200, 1.6);
-    expect(seventeen.cardWidth).toBeLessThan(few.cardWidth);
-    expect(seventeen.cardWidth).toBe(twentyFour.cardWidth);
-    expect(twentyFive.cardWidth).toBe(seventeen.cardWidth);
-    expect(fortyEight.cardWidth).toBe(seventeen.cardWidth);
-    expect(eighty.cardWidth).toBe(seventeen.cardWidth);
-    expect(dense.cardWidth).toBe(seventeen.cardWidth);
-    expect(dense.cardWidth).toBeCloseTo(CARD_WORLD_WIDTH * 0.82, 8);
-    expect(dense.cardHeight).toBeCloseTo(CARD_WORLD_HEIGHT * 0.82, 8);
-    expect(dense.columns * dense.rows).toBeGreaterThanOrEqual(200);
+  it('keeps two cards larger than eight in a tall paginated display', () => {
+    const viewport = { width: 720, height: 1000, hasPageWings: true };
+    const few = buildApplication3DLayout(2, viewport);
+    const some = buildApplication3DLayout(8, viewport);
+    expect(few.rowCardCounts).toEqual([1, 1]);
+    expect(few.cameraPosition.z).toBeLessThan(some.cameraPosition.z);
   });
 
   it('formats exact and overflow alarm badges', () => {
@@ -383,214 +364,20 @@ describe('application3D layout', () => {
   });
 
   it('uses a landscape card matching the HUD mock', () => {
-    const layout = buildApplication3DLayout(12, 1.6);
+    const layout = buildApplication3DLayout(12, { width: 1280, height: 800 });
     const ratio = layout.cardWidth / layout.cardHeight;
     expect(ratio).toBeCloseTo(CARD_WORLD_WIDTH / CARD_WORLD_HEIGHT, 5);
     expect(ratio).toBeGreaterThan(1);
     expect(layout.gapX / layout.cardWidth).toBeCloseTo(CARD_GAP / CARD_WORLD_WIDTH, 5);
   });
 
-  it('pulls the parked camera back when a ≤16 wall is wider than 4 columns', () => {
-    const viewportAspect = 1.84;
-    const layout = buildApplication3DLayout(15, viewportAspect);
-    const parkedDistance = fitApplication3DCameraDistance(viewportAspect);
-    const fitted = fitApplication3DCameraDistanceToWall(
-      layout.wallWidth,
-      layout.wallHeight,
-      viewportAspect,
-    );
-    expect(layout.columns).toBe(5);
-    expect(layout.rows).toBe(3);
-    expect(layout.cardWidth).toBe(CARD_WORLD_WIDTH);
-
-    const camera = resolveApplication3DWallCamera(15, viewportAspect);
-    expect(fitted).toBeGreaterThan(parkedDistance);
-    expect(camera.z).toBeCloseTo(fitted, 8);
-    expect(camera.y).toBeCloseTo(layout.wallHeight * WALL_CAMERA_HEIGHT_FACTOR, 8);
-
-    const twelve = resolveApplication3DWallCamera(12, viewportAspect);
-    expect(twelve.z).toBeCloseTo(parkedDistance, 8);
-    expect(resolveApplication3DWallCamera(16, viewportAspect).z).toBeCloseTo(parkedDistance, 8);
-  });
-
-  it('keeps one card density and one parked camera for every ≤16 wall', () => {
-    const viewportAspect = 1.84;
-    const one = buildApplication3DLayout(1, viewportAspect);
-    const seven = buildApplication3DLayout(7, viewportAspect);
-    const sixteen = buildApplication3DLayout(16, viewportAspect);
-    expect(one.columns).toBe(1);
-    expect(seven.columns).toBe(4);
-    expect(sixteen.columns).toBe(4);
-    expect(one.cardWidth).toBe(seven.cardWidth);
-    expect(seven.cardWidth).toBe(sixteen.cardWidth);
-    expect(one.cardWidth).toBe(CARD_WORLD_WIDTH);
-    expect(resolveApplication3DCardDensity(1)).toBe(1);
-    expect(resolveApplication3DCardDensity(7)).toBe(1);
-    expect(resolveApplication3DCardDensity(16)).toBe(1);
-
-    const oneCam = resolveApplication3DWallCamera(1, viewportAspect);
-    const sevenCam = resolveApplication3DWallCamera(7, viewportAspect);
-    const sixteenCam = resolveApplication3DWallCamera(16, viewportAspect);
-    expect(oneCam).toEqual(sevenCam);
-    expect(sevenCam).toEqual(sixteenCam);
-    const parked = parkedApplication3DWallSize();
-    const parkedDistance = fitApplication3DCameraDistance(viewportAspect);
-    expect(oneCam.y).toBeCloseTo(parked.wallHeight * WALL_CAMERA_HEIGHT_FACTOR, 8);
-    expect(oneCam.y).not.toBeCloseTo(one.wallHeight * WALL_CAMERA_HEIGHT_FACTOR, 4);
-    expect(oneCam.z).toBeCloseTo(parkedDistance, 8);
-    expect(oneCam.x).toBe(0);
-
-    const halfFov = ((APPLICATION3D_CAMERA_FOV * Math.PI) / 180) / 2;
-    const tan = Math.tan(halfFov);
-    const tight = Math.max(
-      parked.wallHeight / (2 * tan),
-      parked.wallWidth / (2 * tan * viewportAspect),
-    );
-    expect(parkedDistance).toBeGreaterThan(tight);
-    const widthFill = (parked.wallWidth / (2 * tan * viewportAspect)) / parkedDistance;
-    const heightFill = (parked.wallHeight / (2 * tan)) / parkedDistance;
-    expect(widthFill).toBeCloseTo(WALL_VIEW_COVERAGE, 5);
-    expect(heightFill).toBeLessThan(WALL_VIEW_COVERAGE);
-    expect(widthFill).toBeLessThan(1);
-  });
-
-  it('pulls the camera farther by 1/0.82 when crossing the 16-card tier', () => {
-    const viewportAspect = 1.84;
-    const sixteen = buildApplication3DLayout(16, viewportAspect);
-    const seventeen = buildApplication3DLayout(17, viewportAspect);
-    expect(resolveApplication3DCardDensity(17)).toBe(0.82);
-    expect(seventeen.cardWidth).toBeCloseTo(sixteen.cardWidth * 0.82, 8);
-    expect(seventeen.gapX).toBeCloseTo(sixteen.gapX * 0.82, 8);
-
-    const sixteenCam = resolveApplication3DWallCamera(16, viewportAspect);
-    const seventeenCam = resolveApplication3DWallCamera(17, viewportAspect);
-    expect(seventeenCam.z).toBeCloseTo(sixteenCam.z / 0.82, 8);
-    expect(seventeenCam.y).toBe(sixteenCam.y);
-    expect(seventeenCam.z).not.toBeCloseTo(
-      fitApplication3DCameraDistance(viewportAspect),
-      4,
-    );
-  });
-
-  it('keeps one 0.82 card size and one camera pose for every 17–24 wall', () => {
-    const viewportAspect = 1.84;
-    const seventeen = buildApplication3DLayout(17, viewportAspect);
-    const twentyFour = buildApplication3DLayout(24, viewportAspect);
-    expect(resolveApplication3DCardDensity(24)).toBe(0.82);
-    expect(seventeen.cardWidth).toBe(twentyFour.cardWidth);
-    expect(seventeen.cardHeight).toBe(twentyFour.cardHeight);
-
-    const seventeenCam = resolveApplication3DWallCamera(17, viewportAspect);
-    const twentyFourCam = resolveApplication3DWallCamera(24, viewportAspect);
-    expect(seventeenCam).toEqual(twentyFourCam);
-    const parked = parkedApplication3DWallSize();
-    expect(seventeenCam.z).toBeCloseTo(
-      fitApplication3DCameraDistance(viewportAspect) / 0.82,
-      8,
-    );
-    expect(seventeenCam.y).toBeCloseTo(parked.wallHeight * WALL_CAMERA_HEIGHT_FACTOR, 8);
-  });
-
-  it('keeps 17–36 on the 24-card camera and a 6-column grid', () => {
-    const viewportAspect = 1.84;
-    const twentyFour = buildApplication3DLayout(24, viewportAspect);
-    const twentyFive = buildApplication3DLayout(25, viewportAspect);
-    const thirtyTwo = buildApplication3DLayout(32, viewportAspect);
-    const thirtySix = buildApplication3DLayout(36, viewportAspect);
-    expect(twentyFive.columns).toBeLessThanOrEqual(6);
-    expect(thirtyTwo.columns).toBe(6);
-    expect(thirtyTwo.columns).not.toBe(8);
-    expect(thirtySix.columns).toBe(6);
-    expect(thirtySix.rows).toBe(6);
-    expect(twentyFive.cardWidth).toBe(twentyFour.cardWidth);
-    expect(thirtySix.cardWidth).toBe(twentyFour.cardWidth);
-
-    const twentyFourCam = resolveApplication3DWallCamera(24, viewportAspect);
-    const twentyFiveCam = resolveApplication3DWallCamera(25, viewportAspect);
-    const thirtySixCam = resolveApplication3DWallCamera(36, viewportAspect);
-    expect(twentyFiveCam).toEqual(twentyFourCam);
-    expect(thirtySixCam).toEqual(twentyFourCam);
-  });
-
-  it('pulls the camera back to the actual wall past 36 cards without shrinking them', () => {
-    const viewportAspect = 1.84;
-    const twentyFour = buildApplication3DLayout(24, viewportAspect);
-    const fortyEight = buildApplication3DLayout(48, viewportAspect);
-    const eighty = buildApplication3DLayout(80, viewportAspect);
-    const twoHundred = buildApplication3DLayout(200, viewportAspect);
-    expect(resolveApplication3DCardDensity(48)).toBe(0.82);
-    expect(resolveApplication3DCardDensity(80)).toBe(0.82);
-    expect(resolveApplication3DCardDensity(200)).toBe(0.82);
-    expect(fortyEight.cardWidth).toBe(twentyFour.cardWidth);
-    expect(eighty.cardWidth).toBe(twentyFour.cardWidth);
-    expect(twoHundred.cardWidth).toBe(twentyFour.cardWidth);
-
-    const twentyFourCam = resolveApplication3DWallCamera(24, viewportAspect);
-    const fortyEightCam = resolveApplication3DWallCamera(48, viewportAspect);
-    const eightyCam = resolveApplication3DWallCamera(80, viewportAspect);
-    const fitted48 = fitApplication3DCameraDistanceToWall(
-      fortyEight.wallWidth,
-      fortyEight.wallHeight,
-      viewportAspect,
-      APPLICATION3D_CAMERA_FOV,
-      WALL_VIEW_COVERAGE_PAST_DENSE,
-    );
-
-    expect(fortyEightCam.z).toBeGreaterThan(twentyFourCam.z);
-    expect(fortyEightCam.z).toBeLessThan(
-      fitApplication3DCameraDistanceToWall(
-        fortyEight.wallWidth,
-        fortyEight.wallHeight,
-        viewportAspect,
-      ),
-    );
-    expect(fortyEightCam.z).toBeCloseTo(fitted48, 8);
-    expect(eightyCam.z).toBeGreaterThan(fortyEightCam.z);
-    expect(fortyEightCam.y).toBeCloseTo(
-      fortyEight.wallHeight * WALL_CAMERA_HEIGHT_FACTOR,
-      8,
-    );
-
-    const halfFov = ((APPLICATION3D_CAMERA_FOV * Math.PI) / 180) / 2;
-    const tan = Math.tan(halfFov);
-    const widthFill = (fortyEight.wallWidth / (2 * tan * viewportAspect)) / fortyEightCam.z;
-    const heightFill = (fortyEight.wallHeight / (2 * tan)) / fortyEightCam.z;
-    expect(Math.max(widthFill, heightFill)).toBeCloseTo(WALL_VIEW_COVERAGE_PAST_DENSE, 5);
-  });
-
-  it('fits walls past 36 to the viewport instead of a too-wide grid', () => {
-    const aspect = 16 / 9;
-    const fifty = buildApplication3DLayout(50, aspect);
-    expect(fifty.columns).toBe(8);
-    expect(fifty.rows).toBe(7);
-    expect(fifty.rowCardCounts.slice(0, -1)).toEqual([8, 8, 8, 8, 8, 8]);
-    expect(fifty.rowCardCounts.at(-1)).toBe(2);
-
-    expect(buildApplication3DLayout(40, aspect)).toMatchObject({ columns: 6, rows: 7 });
-    expect(buildApplication3DLayout(49, aspect)).toMatchObject({ columns: 7, rows: 7 });
-    expect(buildApplication3DLayout(100, aspect)).toMatchObject({ columns: 10, rows: 10 });
-    expect(buildApplication3DLayout(120, aspect)).toMatchObject({ columns: 10, rows: 12 });
-    for (const count of [37, 43, 57, 65, 73, 91, 111]) {
-      const layout = buildApplication3DLayout(count, aspect);
-      expect(layout.rowCardCounts.at(-1)).toBeGreaterThan(1);
+  it('keeps the same world dimensions and card aspect across page sizes', () => {
+    const viewport = { width: 1920, height: 1000 };
+    for (const count of [1, 8, 24, 48, 200]) {
+      const layout = buildApplication3DLayout(count, viewport);
+      expect(layout.cardWidth).toBeCloseTo(CARD_WORLD_WIDTH);
+      expect(layout.cardHeight).toBeCloseTo(CARD_WORLD_HEIGHT);
     }
-
-    const density = 0.82;
-    const tenWideDistance = fitApplication3DCameraDistanceToWall(
-      (10 * CARD_WORLD_WIDTH + 9 * CARD_GAP) * density,
-      (5 * CARD_WORLD_HEIGHT + 4 * CARD_GAP) * density,
-      aspect,
-      APPLICATION3D_CAMERA_FOV,
-      WALL_VIEW_COVERAGE_PAST_DENSE,
-    );
-    expect(resolveApplication3DWallCamera(50, aspect).z).toBeLessThan(tenWideDistance);
-  });
-
-  it('uses one world size for every card so a planar wall keeps them equal', () => {
-    const layout = buildApplication3DLayout(16, 1.84);
-    expect(layout.cardWidth).toBeGreaterThan(0);
-    expect(layout.cardHeight).toBeGreaterThan(0);
-    expect(layout.cardWidth).toBe(layout.cardHeight * (CARD_WORLD_WIDTH / CARD_WORLD_HEIGHT));
   });
 
   it('keeps title larger than status after the readability bump', () => {

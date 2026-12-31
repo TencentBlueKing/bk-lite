@@ -70,6 +70,32 @@ def test_valid_choice_ends_run_and_writes_visible_text():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("direct", [False, True])
+async def test_choice_shows_detail_without_changing_the_resumable_options(direct):
+    from apps.opspilot.metis.llm.chain.approval_tools import ApprovalToolsMixin
+
+    queue = asyncio.Queue()
+    config = {"configurable": {"thread_id": "decision", **capture(queue)}}
+    args = {"question": "下一步查哪端？", "question_type": "single_select", "options": ["源端", "副本"], "detail": "积压从 60 降至 15。"}
+    call = {"id": "decide", "name": "request_user_choice", "type": "tool_call", "args": args}
+    if direct:
+        tool = ApprovalToolsMixin()._build_choice_tool(platform_confirmation=True)
+        receipt = await tool.ainvoke(call, config=config)
+        text = receipt.content
+    else:
+        text, receipt = request_choice(call, config, [])
+
+    event = queue.get_nowait()["data"]
+    pending = consume_pending_question("thread:decision")
+    assert text == pending["question_text"] == "积压从 60 降至 15。\n\n下一步查哪端？\n\n1. 源端\n2. 副本"
+    assert event["title"] == pending["question"] == args["question"]
+    assert event["choice_id"] == pending["choice_id"] == receipt.artifact[TERMINAL_CHOICE_METADATA]
+    assert event["options"] == pending["options"]
+    assert [option["label"] for option in pending["options"]] == args["options"]
+    assert queue.empty()
+
+
+@pytest.mark.asyncio
 async def test_direct_choice_tool_only_stops_for_a_resumable_question():
     from apps.opspilot.metis.llm.chain.approval_tools import ApprovalToolsMixin
 
@@ -338,8 +364,10 @@ _JOB_OWNER = {"username": "tester", "domain": "test", "team_id": 1}
 _JOB_TARGET = {"source": "node_mgmt", "id": "default-container", "name": "默认容器节点", "ip": "172.19.0.13"}
 
 
-def _ask_about_job_target(question, question_type, options, *, selected=None, targets=None, user_requests=()):
+def _ask_about_job_target(question, question_type, options, *, selected=None, targets=None, user_requests=(), detail=""):
     call = {"id": "ask", "name": "request_user_choice", "args": {"question": question, "question_type": question_type, "options": options}}
+    if detail:
+        call["args"]["detail"] = detail
     listing = ToolMessage(
         content=json.dumps({"result": True, "data": {"items": [_JOB_TARGET] if targets is None else targets}}),
         name="job_mgmt_list_targets",
@@ -366,6 +394,7 @@ def test_model_target_picker_binds_the_authorized_id_on_the_first_click():
         "这次作业在默认容器节点（node_mgmt:default-container）执行吗？",
         "single_select",
         ["默认容器节点（172.19.0.13，Linux，容器类型）", "取消本次任务，暂不执行"],
+        detail="node_mgmt:default-container",
     )
     pending = peek_pending_question("thread:job-target-picker")
     choice = pending["options"][0]

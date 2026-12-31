@@ -15,6 +15,7 @@ import {
 import type { DirItem } from '@/app/ops-analysis/types';
 import Icon from '@/components/icon';
 import PermissionWrapper from '@/components/permission';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 import TimeSelector from '@/components/time-selector';
 import { useTranslation } from '@/utils/i18n';
 
@@ -85,6 +86,7 @@ export default function CanvasToolbar(props: ToolbarProps) {
   } = props;
   const report = props.kind === 'report';
   const { t } = useTranslation();
+  const canOperate = hasInstanceOperate(selected?.permissions);
   const iconButtonClassName =
     'h-8 w-8 min-w-8 px-0! flex items-center justify-center';
   const historyButtonClassName =
@@ -274,20 +276,24 @@ export default function CanvasToolbar(props: ToolbarProps) {
             </Tooltip>
           )}
           <PermissionWrapper requiredPermissions={['EditChart']}>
-            <Tooltip title={t('common.edit')}>
-              <Button
-                type="text"
-                aria-label={t('common.edit')}
-                icon={
-                  <EditOutlined aria-hidden="true" style={{ fontSize: 16 }} />
-                }
-                disabled={
-                  report ? !props.canEnterEdit : !selected?.data_id || selected?.is_build_in
-                }
-                onClick={onToggleEditMode}
-                className="rounded-full!"
-              />
-            </Tooltip>
+            {canOperate ? (
+              <Tooltip title={t('common.edit')}>
+                <Button
+                  type="text"
+                  aria-label={t('common.edit')}
+                  icon={
+                    <EditOutlined aria-hidden="true" style={{ fontSize: 16 }} />
+                  }
+                  disabled={
+                    report
+                      ? !props.canEnterEdit
+                      : !selected?.data_id || selected?.is_build_in
+                  }
+                  onClick={onToggleEditMode}
+                  className="rounded-full!"
+                />
+              </Tooltip>
+            ) : null}
           </PermissionWrapper>
         </>
       )}

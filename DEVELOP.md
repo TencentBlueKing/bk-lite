@@ -6,7 +6,9 @@
 
 ### Agent 工作流
 
-仓库使用 vendored Grill Skills 与本地 Markdown 事实源，无需安装仓库专用 CLI 或启动 MCP。入口见 `docs/agents/workflow.md`。
+按[根指令](CLAUDE.md)使用 poteto-mode。任务进度和外部授权见[工作流](docs/agents/workflow.md)。
+
+架构边界发生变化时，在仓库根目录运行 `python3 .github/scripts/generate_ard.py`，再用 `python3 .github/scripts/generate_ard.py --check` 校验。对比当前分支与上游基线时运行 `python3 .github/scripts/check_repository.py --base <上游提交号>` 检查文档落点和引用。
 
 ### Server（`server/`，Django）
 ```bash
@@ -42,7 +44,7 @@ API、Worker 和 Beat 必须使用相同的数据库、Broker 和对象存储环
 5 个排队/执行任务，异常直接失败；已捕获异常回栈后自动释放占用。仅 Worker 失联且
 无法确认旧执行停止时保留后台占用，仍允许用户提交；管理员确认旧 Worker 已停止后可执行
 `python manage.py reconcile_transfer <任务ID> --verified-stopped --note "已确认旧执行停止"`，
-解除占用但不重跑、不回滚已写入数据。详情见[异步导入导出设计](specs/changes/cmdb-async-transfer/spec.md)。
+解除占用但不重跑、不回滚已写入数据。详情见[CMDB 模块架构](docs/ard/modules/cmdb.md)。
 默认 threads 池不提供单任务强制终止；15 分钟预算由数据库截止时间、心跳和执行令牌协作检查。
 
 运营分析目录父链发布前检查：
@@ -223,7 +225,7 @@ Celery Beat 静态任务对账使用 `CELERY_BEAT_SCHEDULE_RECONCILE_MODE`，代
 10. K8s 采集器无数据 → 检查 `secret.env` 的 `CLUSTER_NAME/NATS_*` 与 `ca.crt`。
 11. CMDB 推监控「成功但无实例 / ignored」→ 若 `.env` 的 `NATS_SERVERS` 指向远端共享集群，本地 `nats_listener` 与远端消费者抢同一 queue，请求常被远端旧代码接走并 `ignored`。本地 monorepo 开发在 `.env` 设 `IS_LOCAL_RPC=1`（模块间走本进程 `AppClient`），改完后重启 `make dev`（环境变量不随 `--reload` 热更新）。
 
-> 质量门禁与代码红线见 [工程质量规格](specs/capabilities/engineering-quality.md)；回滚与韧性见 [平台可靠性规格](specs/capabilities/platform-reliability.md)。
+> 质量门禁与代码红线见 [工程质量门禁](docs/engineering/engineering-quality.md)；回滚与韧性见 [平台可靠性红线](docs/engineering/platform-reliability.md)。
 
 ### Celery 工作负载隔离
 

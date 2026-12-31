@@ -171,6 +171,10 @@
         "network_service_pool",
         "network_service_pool_member"
     ]
+
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
+
     [[processors.enum.mapping]]
         field = "state"
         dest = "state"

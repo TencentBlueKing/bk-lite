@@ -105,6 +105,8 @@
 # ---- 风扇状态归一：open(1)→1(正常)，close(0)/未知→2(异常)。----
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -112,6 +114,8 @@
             "1" = 1
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "ac_state"
         default = 2
@@ -120,6 +124,8 @@
 # ---- 电源状态归一：normal(1)→1(正常)，fault(0)/未知→2(异常)。----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -127,6 +133,8 @@
             "1" = 1
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "ac_dc_state"
         default = 2

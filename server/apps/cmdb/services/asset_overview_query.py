@@ -206,7 +206,55 @@ def build_association_option_items(associations: list[dict[str, Any]]) -> list[d
     return items
 
 
-def _query_instances(graph: GraphClient, params: list[dict[str, Any]], permission_map: dict) -> list[dict[str, Any]]:
+def _model_id_from_params(params: list[dict[str, Any]]) -> str:
+    for item in params or []:
+        if item.get("field") == "model_id" and item.get("value") not in (None, ""):
+            return str(item.get("value"))
+    return ""
+
+
+def _query_instances(
+    graph: GraphClient,
+    params: list[dict[str, Any]],
+    permission_map: dict,
+    permission_by_model: dict | None = None,
+    fallback_permissions_map: dict | None = None,
+    creator: str = "",
+) -> list[dict[str, Any]]:
+    from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
+
+    model_id = _model_id_from_params(params)
+    row_map = permission_map
+    if permission_by_model is not None and model_id:
+        row_map = CmdbRulesFormatUtil.permission_map_for_instance(
+            {"model_id": model_id},
+            permission_map,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
+        )
+        rows, _ = graph.query_entity(
+            INSTANCE,
+            params,
+            format_permission_dict=InstanceManage._build_format_permission_dict(row_map or {}, creator),
+        )
+        return [row for row in rows or [] if isinstance(row, dict)]
+
+    if permission_by_model is not None:
+        rows, _ = graph.query_entity(
+            INSTANCE,
+            params,
+            format_permission_dict={},
+            format_permission_by_model={
+                str(item_model_id): InstanceManage._build_format_permission_dict(model_map or {}, creator)
+                for item_model_id, model_map in permission_by_model.items()
+            },
+            fallback_format_permission_dict=InstanceManage._build_format_permission_dict(
+                fallback_permissions_map if fallback_permissions_map is not None else permission_map,
+                creator,
+            ),
+        )
+        return [row for row in rows or [] if isinstance(row, dict)]
+
     rows, _ = graph.query_entity(
         INSTANCE,
         params,
@@ -288,6 +336,9 @@ def query_cloud_region_resource_counts(
     *,
     instance_permission_map: dict,
     visible_models: list[dict[str, Any]],
+    permission_by_model: dict | None = None,
+    fallback_permissions_map: dict | None = None,
+    creator: str = "",
 ) -> list[dict[str, Any]]:
     cloud_ids = normalize_cloud_region_ids(cloud_region_ids)
     association_ids = normalize_text_list(model_asst_ids)
@@ -324,6 +375,9 @@ def query_cloud_region_resource_counts(
                 {"field": "cloud", "type": "int[]", "value": cloud_ids},
             ],
             instance_permission_map,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
+            creator=creator,
         )
         host_uuids = [_instance_uuid(item) for item in hosts if _instance_uuid(item)]
         host_uuid_set = set(host_uuids)
@@ -345,6 +399,9 @@ def query_cloud_region_resource_counts(
                         {"field": "inst_uuid", "type": "str[]", "value": batch},
                     ],
                     instance_permission_map,
+                    permission_by_model=permission_by_model,
+                    fallback_permissions_map=fallback_permissions_map,
+                    creator=creator,
                 )
                 visible_ids.update(_instance_uuid(item) for item in visible if _instance_uuid(item))
             visible_peers[model_id] = visible_ids
@@ -356,6 +413,9 @@ def query_cloud_region_resource_counts(
                 graph,
                 [{"field": "tag", "type": "list[]", "value": [tag]}],
                 instance_permission_map,
+                permission_by_model=permission_by_model,
+                fallback_permissions_map=fallback_permissions_map,
+                creator=creator,
             )
             candidates = [(_instance_uuid(item), str(item.get("model_id") or "")) for item in tagged if _instance_uuid(item)]
             candidate_uuids = [

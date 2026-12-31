@@ -16,12 +16,15 @@
 cleanup_expired_workflow_attachments（存储清理）。DB 用真实 Postgres。
 """
 
+import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from types import SimpleNamespace
 
 import pydantic.root_model  # noqa  预热
 import pytest
+from langchain_openai import ChatOpenAI
 
 from apps.opspilot import tasks
 from apps.opspilot.models import Bot, BotWorkFlow, Memory, MemorySpace, MemoryWriteCache
@@ -179,6 +182,58 @@ class TestProcessMemoryWriteWithModel:
         assert mem.title == "合并标题"
         assert mem.content == "合并内容"
 
+    @pytest.mark.parametrize(
+        "original, incoming, payload, finish, stage",
+        [
+            ("旧内容", "新内容", '{"title":"新标题"}', "stop", "merge"),
+            ("旧内容", "新内容", '{"content":" "}', "stop", "merge"),
+            ("旧内容", "新内容", '{"content":"部分"}', "length", "merge"),
+            ("旧内容", "新内容", '{"content":{}}', "stop", "merge"),
+            ("### A\n旧内容", "### A\n新内容", '{"card":"### A"}', "stop", "merge"),
+            ("### A\n旧内容", "### A\n新内容", '{"card":{}}', "stop", "merge"),
+            ("### A\n旧内容", "### A\n新内容", '{"card":" "}', "stop", "merge"),
+            ("### A\n旧内容", "新内容", '{"target":"999"}', "stop", "classify"),
+            ("### A\n旧内容", "新内容", '{"target":"new"}', "length", "classify"),
+        ],
+    )
+    def test_模型结果无效不改变已有记忆(self, mocker, original, incoming, payload, finish, stage):
+        sp = _make_space(default_model="5")
+        mem = Memory.objects.create(memory_space=sp, title="旧标题", content=original, owner_username="u", owner_domain="d", created_by="u")
+        result = SimpleNamespace(content=payload, response_metadata={"finish_reason": finish})
+        _patch_write_client(mocker, SimpleNamespace(invoke=lambda messages: result))
+        with pytest.raises(MemoryWriteLlmUnavailable) as exc_info:
+            tasks.process_memory_write(memory_space_id=sp.id, title="T", content=incoming, owner_username="u", owner_domain="d")
+        assert exc_info.value.failed_stage == stage
+        mem.refresh_from_db()
+        assert (mem.title, mem.content) == ("旧标题", original)
+
+    def test_目录枚举降级仍须匹配(self, mocker):
+        sp = _make_space(default_model="5")
+        old = "### A\n旧内容\n\n### B\n其他"
+        mem = Memory.objects.create(memory_space=sp, title="档案", content=old, owner_username="u", owner_domain="d", created_by="u")
+        client = mocker.Mock(spec=ChatOpenAI)
+        client.invoke.side_effect = [ValueError("unsupported response_format"), _FakeResp('{"index":0}')]
+        _patch_write_client(mocker, client)
+        with pytest.raises(MemoryWriteLlmUnavailable) as exc_info:
+            tasks.process_memory_write(memory_space_id=sp.id, title="T", content="新内容", owner_username="u", owner_domain="d")
+        assert exc_info.value.failed_stage == "classify"
+        first, second = client.invoke.call_args_list
+        schema = first.kwargs["response_format"]["json_schema"]
+        assert schema["strict"] is True
+        assert schema["schema"]["properties"]["target"]["enum"] == ["0", "1", "new"]
+        assert "response_format" not in second.kwargs
+        mem.refresh_from_db()
+        assert mem.content == old
+
+    def test_多块文本合并未返回标题保留原标题(self, mocker):
+        sp = _make_space(default_model="5")
+        mem = Memory.objects.create(memory_space=sp, title="旧标题", content="A=73", owner_username="u", owner_domain="d", created_by="u")
+        body = 'A=73 B=39\n```json\n{"interval":39}\n```'
+        _patch_write_client(mocker, _FakeClient([{"type": "text", "text": json.dumps({"content": body})}]))
+        tasks.process_memory_write(memory_space_id=sp.id, title="T", content="B=39", owner_username="u", owner_domain="d")
+        mem.refresh_from_db()
+        assert (mem.title, mem.content) == ("旧标题", body)
+
     def test_合并JSON解析失败不改写记忆(self, mocker):
         sp = _make_space(default_model="5")
         Memory.objects.create(memory_space=sp, title="旧标题", content="旧内容", owner_username="u", owner_domain="d", created_by="u")
@@ -290,7 +345,7 @@ class TestProcessMemoryWriteWithModel:
             created_by="u",
         )
         fake = _SeqClient(
-            '{"action": "update", "index": 0}',
+            '{"target": "0"}',
             '{"card": "### Unhealthy\\n- reason: Unhealthy\\n- 复发:\\n  - 2026-09-09 11:00 | web | INC-2\\n"}',
         )
         _patch_write_client(mocker, fake)
@@ -325,7 +380,7 @@ class TestProcessMemoryWriteWithModel:
             owner_domain="d",
             created_by="u",
         )
-        fake = _SeqClient('{"action": "create"}')
+        fake = _SeqClient('{"target": "new"}')
         _patch_write_client(mocker, fake)
         tasks.process_memory_write(
             memory_space_id=sp.id,

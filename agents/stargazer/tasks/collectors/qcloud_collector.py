@@ -197,13 +197,20 @@ class QCloudCollector(BaseCollector):
                 )
 
                 try:
+                    context_resources = [{"bk_obj_id": object_id}]
+                    if object_id in ("qcloud_dcg", "qcloud_clb", "qcloud_bucket"):
+                        context_resources = []
+                        for resource in resources:
+                            item = dict(resource)
+                            item["bk_obj_id"] = object_id
+                            context_resources.append(item)
                     data = driver.get_weops_monitor_data(
                         resourceId=",".join(resource_ids),
                         StartTime=start_time_str,
                         EndTime=end_time_str,
                         Period=300,
                         Metrics=[],
-                        context={"resources": [{"bk_obj_id": object_id}]},
+                        context={"resources": context_resources},
                     )
 
                     if not data["result"]:

@@ -363,7 +363,7 @@ class TestChatServiceUnit:
         assert params["enable_suggest"] is False
         assert params["enable_query_rewrite"] is False
         assert params["show_think"] is False
-        assert params["temperature"] == 1.0
+        assert params["temperature"] is None
 
     def test_stream_chat_persists_assistant_and_identity_error(self):
         skill = _skill()

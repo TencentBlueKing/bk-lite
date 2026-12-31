@@ -237,6 +237,15 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
     [selectedSceneCategory, surface],
   );
 
+  const visibleDataSources = useMemo(() => {
+    if (onPickSource) {
+      return currentDataSources;
+    }
+    return currentDataSources.filter((item) =>
+      hasSupportedChartTypeForSurface(item.chart_type || [], surface),
+    );
+  }, [currentDataSources, onPickSource, surface]);
+
   // 加载态和列表是同一个位置的 div。复用节点时浏览器会把上一次的 scrollTop 恢复回来，所以分类一变就换新节点。
   const listScrollKey = selectorMode === 'sceneWidget'
     ? `scene:${selectedSceneCategory}`
@@ -377,7 +386,7 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
               <div key={listScrollKey} className={styles.cardList}>
                 <List
                   size="small"
-                  dataSource={currentDataSources}
+                  dataSource={visibleDataSources}
                   locale={{
                     emptyText: (
                       <Empty

@@ -177,7 +177,7 @@ class ControllerManualInstallHost(models.Model):
     )
     ip = models.CharField(max_length=100, verbose_name="IP地址")
     node_name = models.CharField(max_length=200, blank=True, default="", verbose_name="节点名称")
-    node_id = models.CharField(max_length=100, blank=True, default="", verbose_name="节点ID")
+    node_id = models.CharField(max_length=100, blank=True, default="", db_index=True, verbose_name="节点ID")
 
     class Meta:
         verbose_name = "控制器手动安装主机"

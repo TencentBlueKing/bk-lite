@@ -4,6 +4,9 @@ Tencent Cloud:
 monitor_object:
   TCP: 腾讯云
   CVM: 云服务器 CVM
+  DCG: 专线网关
+  CLB: 负载均衡 CLB
+  COS: 对象存储 COS
 monitor_object_type:
   Tencent Cloud: 腾讯云
 monitor_object_metric_group:
@@ -14,6 +17,17 @@ monitor_object_metric_group:
     Memory: 内存
     Disk: 磁盘
     Network: 网络
+  DCG:
+    Network: 网络
+  CLB:
+    Connection: 连接
+    Network: 网络
+    Health: 健康检查
+    CPU: CPU
+    Memory: 内存
+  COS:
+    Storage: 存储
+    Object: 对象
 monitor_object_metric:
   TCP:
     ConnectStatus:
@@ -59,3 +73,138 @@ monitor_object_metric:
     Outratio_gauge:
       name: 公网出带宽利用率
       desc: 云服务器公网出带宽利用率。
+  DCG:
+    DcgInBandwidth_gauge:
+      name: 入带宽
+      desc: 专线网关入方向带宽。
+    DcgOutBandwidth_gauge:
+      name: 出带宽
+      desc: 专线网关出方向带宽。
+    DcgInPkg_gauge:
+      name: 入包量
+      desc: 专线网关入方向包量。
+    DcgOutPkg_gauge:
+      name: 出包量
+      desc: 专线网关出方向包量。
+    DcgRxbytes_gauge:
+      name: 入方向流量
+      desc: 专线网关入方向流量。
+    DcgTxbytes_gauge:
+      name: 出方向流量
+      desc: 专线网关出方向流量。
+  CLB:
+    ClbClientConnum_gauge:
+      name: 客户端活跃连接数
+      desc: 客户端到负载均衡的活跃连接数。
+    ClbClientNewConn_gauge:
+      name: 客户端新建连接数
+      desc: 客户端到负载均衡的新建连接数。
+    ClbClientIntraffic_gauge:
+      name: 客户端入带宽
+      desc: 客户端流入负载均衡的带宽。
+    ClbClientOuttraffic_gauge:
+      name: 客户端出带宽
+      desc: 负载均衡流出到客户端的带宽。
+    ClbConNum_gauge:
+      name: 后端连接数
+      desc: 负载均衡到后端服务器的连接数。
+    ClbNewConn_gauge:
+      name: 后端新建连接数
+      desc: 负载均衡到后端服务器的新建连接数。
+    ClbInTraffic_gauge:
+      name: 后端入带宽
+      desc: 负载均衡流入后端服务器的带宽。
+    ClbOutTraffic_gauge:
+      name: 后端出带宽
+      desc: 后端服务器流出到负载均衡的带宽。
+    ClbUnhealthRsCount_gauge:
+      name: 健康检查异常数
+      desc: 负载均衡健康检查异常的后端数量。
+    ClbListenerConNum_gauge:
+      name: 监听器后端连接数
+      desc: 监听器到后端服务器的连接数。
+    ClbListenerInTraffic_gauge:
+      name: 监听器后端入带宽
+      desc: 监听器流入后端服务器的带宽。
+    ClbListenerOutTraffic_gauge:
+      name: 监听器后端出带宽
+      desc: 后端服务器流出到监听器的带宽。
+    ClbBackendConNum_gauge:
+      name: 节点连接数
+      desc: 负载均衡到单个后端节点的连接数。
+    ClbBackendNewConn_gauge:
+      name: 节点新建连接数
+      desc: 负载均衡到单个后端节点的新建连接数。
+    ClbBackendInTraffic_gauge:
+      name: 节点入带宽
+      desc: 负载均衡流入单个后端节点的带宽。
+    ClbBackendOutTraffic_gauge:
+      name: 节点出带宽
+      desc: 单个后端节点流出到负载均衡的带宽。
+    ClbBackendHealth_gauge:
+      name: 节点健康状态
+      desc: 单个后端节点的健康检查结果。
+    ClbBackendWeight_gauge:
+      name: 节点权重
+      desc: 单个后端节点的转发权重。
+    ClbBackendCpuUsage_gauge:
+      name: 节点 CPU 使用率
+      desc: CVM 类型后端节点的 CPU 使用率。
+    ClbBackendMemUsage_gauge:
+      name: 节点内存使用率
+      desc: CVM 类型后端节点的内存使用率。
+  COS:
+    CosUsedStorage_gauge:
+      name: 已用容量
+      desc: 已采集存储类型容量与碎片容量之和。对象存储容量指标约有 2 小时延迟。
+    CosStdStorage_gauge:
+      name: 标准存储容量
+      desc: 标准存储已用容量。
+    CosSiaStorage_gauge:
+      name: 低频存储容量
+      desc: 低频存储已用容量。
+    CosNelStorage_gauge:
+      name: 近线存储容量
+      desc: 近线存储已用容量。
+    CosArcStorage_gauge:
+      name: 归档存储容量
+      desc: 归档存储已用容量。
+    CosDeepArcStorage_gauge:
+      name: 深度归档存储容量
+      desc: 深度归档存储已用容量。
+    CosMazStdStorage_gauge:
+      name: 多 AZ 标准存储容量
+      desc: 多 AZ 标准存储已用容量。
+    CosMazIaStorage_gauge:
+      name: 多 AZ 低频存储容量
+      desc: 多 AZ 低频存储已用容量。
+    CosMazArcStorage_gauge:
+      name: 多 AZ 归档存储容量
+      desc: 多 AZ 归档存储已用容量。
+    CosItFreqStorage_gauge:
+      name: 智能分层高频容量
+      desc: 智能分层高频层已用容量。
+    CosItInfreqStorage_gauge:
+      name: 智能分层低频容量
+      desc: 智能分层低频层已用容量。
+    CosItArcStorage_gauge:
+      name: 智能分层归档容量
+      desc: 智能分层归档层已用容量。
+    CosItDeepArcStorage_gauge:
+      name: 智能分层深度归档容量
+      desc: 智能分层深度归档已用容量。
+    CosMazItFreqStorage_gauge:
+      name: 多 AZ 智能分层高频容量
+      desc: 多 AZ 智能分层高频层已用容量。
+    CosMazItInfreqStorage_gauge:
+      name: 多 AZ 智能分层低频容量
+      desc: 多 AZ 智能分层低频层已用容量。
+    CosStdObjectNumber_gauge:
+      name: 标准存储对象数
+      desc: 标准存储对象数量。
+    CosIaObjectNumber_gauge:
+      name: 低频存储对象数
+      desc: 低频存储对象数量。
+    CosArcObjectNumber_gauge:
+      name: 归档存储对象数
+      desc: 归档存储对象数量。

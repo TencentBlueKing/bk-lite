@@ -1,7 +1,6 @@
 # APM 接入采样产品决策记忆
 
 - 最近更新：2026-09-04
-- 当前规格：`specs/capabilities/apm-product.md`
 
 ## 产品定位
 

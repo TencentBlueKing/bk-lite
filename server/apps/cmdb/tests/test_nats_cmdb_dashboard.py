@@ -3,6 +3,7 @@ import pytest
 from apps.cmdb.constants.constants import CollectPluginTypes
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.nats import nats as N
+from apps.cmdb.utils.permission_util import InstanceCountPermission
 
 
 @pytest.mark.parametrize(
@@ -19,7 +20,7 @@ def test_cmdb_model_instance_top_uses_request_locale(
     model_name,
 ):
     monkeypatch.setattr(N, "_build_nats_model_permission_map", lambda _user_info: {})
-    monkeypatch.setattr(N, "_build_nats_permission_map", lambda _user_info: {})
+    monkeypatch.setattr(N, "_build_nats_instance_count_permission", lambda _user_info: InstanceCountPermission(permissions_map={}))
     monkeypatch.setattr(
         N.ClassificationManage,
         "search_model_classification",
@@ -41,7 +42,7 @@ def test_cmdb_model_instance_top_uses_request_locale(
             }
         ],
     )
-    monkeypatch.setattr(N.InstanceManage, "model_inst_count", lambda permissions_map: {"physical_server": 63})
+    monkeypatch.setattr(N.InstanceManage, "model_inst_count", lambda permissions_map, **kwargs: {"physical_server": 63})
 
     result = N.get_cmdb_model_instance_top(
         limit=5,
@@ -77,7 +78,7 @@ def test_model_inst_statistics_uses_request_locale(
     model_name,
 ):
     monkeypatch.setattr(N, "_build_nats_model_permission_map", lambda _user_info: {})
-    monkeypatch.setattr(N, "_build_nats_permission_map", lambda _user_info: {})
+    monkeypatch.setattr(N, "_build_nats_instance_count_permission", lambda _user_info: InstanceCountPermission(permissions_map={}))
     monkeypatch.setattr(
         N.ClassificationManage,
         "search_model_classification",
@@ -99,7 +100,7 @@ def test_model_inst_statistics_uses_request_locale(
             }
         ],
     )
-    monkeypatch.setattr(N.InstanceManage, "model_inst_count", lambda permissions_map: {"physical_server": 63})
+    monkeypatch.setattr(N.InstanceManage, "model_inst_count", lambda permissions_map, **kwargs: {"physical_server": 63})
 
     result = N.get_model_inst_statistics(user_info={"locale": locale})
 
@@ -119,7 +120,7 @@ def test_model_inst_statistics_uses_request_locale(
 
 def test_cmdb_model_instance_top_defaults_to_model_group_by(monkeypatch):
     monkeypatch.setattr(N, "_build_nats_model_permission_map", lambda _user_info: {})
-    monkeypatch.setattr(N, "_build_nats_permission_map", lambda _user_info: {})
+    monkeypatch.setattr(N, "_build_nats_instance_count_permission", lambda _user_info: InstanceCountPermission(permissions_map={}))
     monkeypatch.setattr(
         N.ClassificationManage,
         "search_model_classification",
@@ -140,7 +141,7 @@ def test_cmdb_model_instance_top_defaults_to_model_group_by(monkeypatch):
     monkeypatch.setattr(
         N.InstanceManage,
         "model_inst_count",
-        lambda permissions_map: {"physical_server": 10, "vm": 5, "app": 20},
+        lambda permissions_map, **kwargs: {"physical_server": 10, "vm": 5, "app": 20},
     )
 
     default_result = N.get_cmdb_model_instance_top(limit=10, user_info={"locale": "zh-Hans"})
@@ -156,11 +157,11 @@ def test_cmdb_model_instance_top_defaults_to_model_group_by(monkeypatch):
 @pytest.mark.django_db
 def test_cmdb_statistics_collect_coverage_counts_unique_task_instances(monkeypatch):
     monkeypatch.setattr(N, "_build_nats_model_permission_map", lambda _user_info: {})
-    monkeypatch.setattr(N, "_build_nats_permission_map", lambda _user_info: {})
+    monkeypatch.setattr(N, "_build_nats_instance_count_permission", lambda _user_info: InstanceCountPermission(permissions_map={}))
     monkeypatch.setattr(N.ClassificationManage, "search_model_classification", lambda: [])
     monkeypatch.setattr(N.ModelManage, "search_model", lambda permissions_map: [])
-    monkeypatch.setattr(N.InstanceManage, "model_inst_count", lambda permissions_map: {"host": 4})
-    monkeypatch.setattr(N, "_authorized_collect_instance_keys", lambda keys, permissions_map, creator="": set(keys))
+    monkeypatch.setattr(N.InstanceManage, "model_inst_count", lambda permissions_map, **kwargs: {"host": 4})
+    monkeypatch.setattr(N, "_authorized_collect_instance_keys", lambda keys, permissions_map, creator="", count_permission=None: set(keys))
     CollectModels.objects.create(
         name="cover-a",
         task_type=CollectPluginTypes.HOST,
@@ -257,10 +258,14 @@ def test_authorized_collect_instance_keys_collapses_uuid_and_numeric_id_aliases(
 @pytest.mark.django_db
 def test_cmdb_statistics_collect_coverage_intersects_authorized_instances(monkeypatch, fake_graph):
     monkeypatch.setattr(N, "_build_nats_model_permission_map", lambda _user_info: {})
-    monkeypatch.setattr(N, "_build_nats_permission_map", lambda _user_info: {"1": {"inst_names": []}})
+    monkeypatch.setattr(
+        N,
+        "_build_nats_instance_count_permission",
+        lambda _user_info: InstanceCountPermission(permissions_map={"1": {"inst_names": []}}),
+    )
     monkeypatch.setattr(N.ClassificationManage, "search_model_classification", lambda: [])
     monkeypatch.setattr(N.ModelManage, "search_model", lambda permissions_map: [])
-    monkeypatch.setattr(N.InstanceManage, "model_inst_count", lambda permissions_map: {"host": 4})
+    monkeypatch.setattr(N.InstanceManage, "model_inst_count", lambda permissions_map, **kwargs: {"host": 4})
 
     def query_entity(label, params, format_permission_dict=None, **kwargs):
         field = params[0]["field"]
@@ -292,10 +297,14 @@ def test_cmdb_statistics_collect_coverage_intersects_authorized_instances(monkey
 @pytest.mark.django_db
 def test_cmdb_statistics_collect_coverage_counts_dual_key_instance_once(monkeypatch, fake_graph):
     monkeypatch.setattr(N, "_build_nats_model_permission_map", lambda _user_info: {})
-    monkeypatch.setattr(N, "_build_nats_permission_map", lambda _user_info: {"1": {"inst_names": []}})
+    monkeypatch.setattr(
+        N,
+        "_build_nats_instance_count_permission",
+        lambda _user_info: InstanceCountPermission(permissions_map={"1": {"inst_names": []}}),
+    )
     monkeypatch.setattr(N.ClassificationManage, "search_model_classification", lambda: [])
     monkeypatch.setattr(N.ModelManage, "search_model", lambda permissions_map: [])
-    monkeypatch.setattr(N.InstanceManage, "model_inst_count", lambda permissions_map: {"host": 2})
+    monkeypatch.setattr(N.InstanceManage, "model_inst_count", lambda permissions_map, **kwargs: {"host": 2})
 
     def query_entity(label, params, format_permission_dict=None, **kwargs):
         entity = {"inst_uuid": "u1", "_id": 99}
@@ -321,3 +330,28 @@ def test_cmdb_statistics_collect_coverage_counts_dual_key_instance_once(monkeypa
     assert result["data"]["instance_count"] == 2
     assert result["data"]["collected_instance_count"] == 1
     assert result["data"]["collect_coverage_rate"] == 50.0
+
+
+def test_authorized_collect_instance_keys_filters_in_graph_by_model(fake_graph):
+    count_permission = InstanceCountPermission(
+        permissions_map={"1": {"inst_names": []}},
+        permission_by_model={"host": {"1": {"inst_names": ["u1"]}}},
+        fallback_permissions_map={"1": {"inst_names": []}},
+    )
+
+    def query_entity(label, params, format_permission_dict=None, format_permission_by_model=None, fallback_format_permission_dict=None, **kwargs):
+        del kwargs
+        assert label == N.INSTANCE
+        assert format_permission_by_model is not None
+        assert "host" in format_permission_by_model
+        assert fallback_format_permission_dict is not None
+        field = params[0]["field"]
+        if field == "inst_uuid":
+            return ([{"inst_uuid": "u1", "model_id": "host"}], 1)
+        return ([], 0)
+
+    fake_graph("apps.cmdb.nats.nats", query_entity=query_entity)
+
+    keys = N._authorized_collect_instance_keys({"u1"}, {"1": {"inst_names": []}}, count_permission=count_permission)
+
+    assert keys == {"u1"}

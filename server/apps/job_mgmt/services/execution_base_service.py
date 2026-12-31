@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional, Tuple
 
-from django.db import transaction
+from django.db import connections, transaction
 from django.utils import timezone
 
 from apps.core.logger import job_logger as logger
@@ -30,6 +30,15 @@ def call_target_executor(method, *args, protect_errors, **kwargs):
         return method(*args, **kwargs)
     except Exception as exc:
         raise RuntimeError(f"凭据执行请求失败（{type(exc).__name__}）").with_traceback(exc.__traceback__) from None
+
+
+def run_in_pool_thread(func, *args):
+    """线程池工作线程入口。Django 连接按线程隔离，只能在本线程归还。"""
+    try:
+        return func(*args)
+    finally:
+        # 工作线程随本批结束，留下的连接没有后续使用者，不按 CONN_MAX_AGE 保留。
+        connections.close_all()
 
 
 def _enqueue_async_callback_safely(execution) -> None:

@@ -2,6 +2,7 @@
 import { createPagination } from '@/utils/pagination';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useState, useRef } from 'react';
+import { usePathname } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
 import { message } from 'antd';
 import CustomTable from '@/components/custom-table';
@@ -15,6 +16,7 @@ import { ModalRef } from '@/app/node-manager/types';
 
 const Collectordetail = () => {
   const { t } = useTranslation();
+  const pathname = usePathname();
   const { getPackageList, deletePackage } = useNodeManagerApi();
   const { isLoading } = useApiClient();
   const modalRef = useRef<ModalRef>(null);
@@ -33,6 +35,8 @@ const Collectordetail = () => {
       icon: searchParams.get('icon') || 'caijiqizongshu'
     };
   };
+
+  const isCollectorDetail = pathname.includes('/collector');
 
   const columns = useDetailColumns({
     handleDelete: (id) => handleDelete(id)
@@ -107,9 +111,7 @@ const Collectordetail = () => {
       title: t('node-manager.packetManage.uploadPackage'),
       type: 'upload',
       form: formData,
-      key: window.location.pathname.includes('collector')
-        ? 'collector'
-        : 'controller'
+      key: isCollectorDetail ? 'collector' : 'controller'
     });
   };
 
@@ -119,11 +121,13 @@ const Collectordetail = () => {
 
   return (
     <div className="w-full h-[calc(100vh-230px)]">
-      <div className="flex justify-end mb-[10px]">
-        <PermissionButton permission="AddPacket" type="primary" onClick={openModal}>
-          {t('node-manager.packetManage.uploadPackage')}
-        </PermissionButton>
-      </div>
+      {!isCollectorDetail && (
+        <div className="flex justify-end mb-[10px]">
+          <PermissionButton permission="AddPacket" type="primary" onClick={openModal}>
+            {t('node-manager.packetManage.uploadPackage')}
+          </PermissionButton>
+        </div>
+      )}
 
       <CustomTable
         scroll={{ y: 'calc(100vh - 357px)', x: 'max-content' }}

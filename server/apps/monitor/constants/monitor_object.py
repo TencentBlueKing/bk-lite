@@ -91,7 +91,7 @@ class MonitorObjConstants:
             ],
             "type": "Cloud",
         },
-        {"name_list": ["TCP", "CVM"], "type": "Tencent Cloud"},
+        {"name_list": ["TCP", "CVM", "DCG", "CLB", "COS"], "type": "Tencent Cloud"},
         {"name_list": ["Aliyun"], "type": "Aliyun Cloud"},
         {"name_list": ["JVM", "SNMP Trap"], "type": "Other"},
     ]

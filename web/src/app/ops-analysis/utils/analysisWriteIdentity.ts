@@ -40,7 +40,9 @@ const newEpoch = () => (
 export const createCanvasIdentity = () => {
   let sessionEpoch = newEpoch();
   let canvasRevision = 0;
-  let acceptedTaskSeq = 0;
+  // 服务端任务编号只在对话内递增，新对话可以从 1 重新开始。
+  let accepted: { turn: number; seq: number } | undefined;
+  const acceptedTaskSeq = () => accepted?.turn === localTurn ? accepted.seq : 0;
   const appliedProposalIds = new Set<string>();
   let revisionArmed = false;
 
@@ -50,7 +52,7 @@ export const createCanvasIdentity = () => {
         canvasRevision,
         sessionEpoch,
         requestTurn: localTurn,
-        acceptedTaskSeq,
+        acceptedTaskSeq: acceptedTaskSeq(),
       };
     },
     armRevision() {
@@ -66,7 +68,7 @@ export const createCanvasIdentity = () => {
     remount() {
       sessionEpoch = newEpoch();
       canvasRevision = 0;
-      acceptedTaskSeq = 0;
+      accepted = undefined;
       appliedProposalIds.clear();
       revisionArmed = false;
       bumpAnalysisTurn();
@@ -96,14 +98,14 @@ export const createCanvasIdentity = () => {
       if (identity.requestTurn !== localTurn) return false;
       if (identity.sessionEpoch !== sessionEpoch) return false;
       if (identity.baseRevision !== canvasRevision) return false;
-      if (identity.taskSeq < acceptedTaskSeq) return false;
+      if (identity.taskSeq < acceptedTaskSeq()) return false;
       if (appliedProposalIds.has(identity.proposalId)) return false;
       return true;
     },
     markApplied(identity: AnalysisWriteIdentity) {
       if (identity.proposalId) appliedProposalIds.add(identity.proposalId);
-      if (identity.taskSeq != null && identity.taskSeq > acceptedTaskSeq) {
-        acceptedTaskSeq = identity.taskSeq;
+      if (identity.requestTurn === localTurn && identity.taskSeq != null && identity.taskSeq > acceptedTaskSeq()) {
+        accepted = { turn: localTurn, seq: identity.taskSeq };
       }
     },
   };

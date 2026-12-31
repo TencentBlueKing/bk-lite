@@ -1,7 +1,6 @@
 # 管理员引导产品决策记忆
 
 - 最近更新：2026-08-21
-- 当前规格：`specs/capabilities/legacy-ard-modules-infra-deployment.md`
 
 ## 产品定位
 

@@ -1,10 +1,10 @@
-"""CMDB 模型和分类按语言展示，采集任务沿用业务枚举名称。"""
+"""CMDB 模型和分类按语言展示，采集任务目录与采集页运行时树一致。"""
 
 from unittest.mock import patch
 
 import pytest
 
-from apps.cmdb.constants.constants import PERMISSION_INSTANCES, PERMISSION_MODEL, PERMISSION_TASK, CollectPluginTypes
+from apps.cmdb.constants.constants import PERMISSION_INSTANCES, PERMISSION_MODEL, PERMISSION_TASK
 from apps.cmdb.nats.nats import get_cmdb_module_data, get_cmdb_module_list
 
 pytestmark = pytest.mark.unit
@@ -62,24 +62,28 @@ def test_cmdb_module_list_uses_requested_language_for_builtin_and_custom_names()
 
     zh_models = {child["name"]: child["display_name"] for child in zh_catalog[PERMISSION_MODEL]["children"]}
     zh_instances = {child["name"]: child for child in zh_catalog[PERMISSION_INSTANCES]["children"]}
-    zh_tasks = {child["name"]: child["display_name"] for child in zh_catalog[PERMISSION_TASK]["children"]}
+    zh_tasks = {child["name"]: child for child in zh_catalog[PERMISSION_TASK]["children"]}
     assert zh_models["host_manage"] == "逻辑主机"
     assert zh_models["aliyun"] == "阿里云"
     assert zh_models["custom_group"] == "我的分组"
     assert {child["name"]: child["display_name"] for child in zh_instances["host_manage"]["children"]}["host"] == "主机"
     assert {child["name"]: child["display_name"] for child in zh_instances["aliyun"]["children"]}["ecs"] == "云服务器"
     assert {child["name"]: child["display_name"] for child in zh_instances["custom_group"]["children"]}["custom_model"] == "自定义资产"
-    assert zh_tasks == dict(CollectPluginTypes.CHOICE)
+    assert zh_tasks["k8s"]["display_name"] == "容器"
+    assert {child["name"]: child["display_name"] for child in zh_tasks["k8s"]["children"]}["docker"] == "Docker"
+    assert "middleware" not in {child["name"] for child in zh_tasks["k8s"]["children"]}
+    assert "VM采集" not in {child["display_name"] for child in zh_catalog[PERMISSION_TASK]["children"]}
 
     en_models = {child["name"]: child["display_name"] for child in en_catalog[PERMISSION_MODEL]["children"]}
     en_instances = {child["name"]: child for child in en_catalog[PERMISSION_INSTANCES]["children"]}
-    en_tasks = {child["name"]: child["display_name"] for child in en_catalog[PERMISSION_TASK]["children"]}
+    en_tasks = {child["name"]: child for child in en_catalog[PERMISSION_TASK]["children"]}
     assert en_models["host_manage"] == "Host"
     assert en_models["aliyun"] == "Alibaba Cloud"
     assert en_models["custom_group"] == "我的分组"
     assert {child["name"]: child["display_name"] for child in en_instances["host_manage"]["children"]}["host"] == "Host"
     assert {child["name"]: child["display_name"] for child in en_instances["custom_group"]["children"]}["custom_model"] == "自定义资产"
-    assert en_tasks == dict(CollectPluginTypes.CHOICE)
+    assert en_tasks["k8s"]["display_name"] != "K8S采集"
+    assert {child["name"] for child in en_tasks["k8s"]["children"]} >= {"docker", "k8s_cluster"}
 
     omitted_models = {child["name"]: child["display_name"] for child in omitted[PERMISSION_MODEL]["children"]}
     assert omitted_models["host_manage"] == "Host"
@@ -105,7 +109,7 @@ def test_cmdb_model_picker_searches_localized_display_name_without_changing_scop
 
     user_info = {"user": "alice", "team": 1, "domain": "domain.com", "locale": "zh-CN"}
     with (
-        patch("apps.cmdb.nats.nats._build_nats_permission_map", return_value={1: {"inst_names": [], "permission_instances_map": {}}}),
+        patch("apps.cmdb.nats.nats._build_nats_model_picker_permission_map", return_value={1: {"inst_names": [], "permission_instances_map": {}}}),
         patch("apps.cmdb.nats.nats.ModelManage.search_model", side_effect=fake_search),
     ):
         by_zh_name = get_cmdb_module_data(PERMISSION_MODEL, "host_manage", 1, 10, 1, user_info=user_info, query="主机")

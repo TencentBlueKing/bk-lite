@@ -62,7 +62,6 @@ class CmdbModulePermissionContractTests(unittest.TestCase):
         cls.consumer_reads = []
         for relative, variable in [
             ("apps/cmdb/services/model.py", "organization_permission_data"),
-            ("apps/cmdb/services/instance.py", "organization_permission_data"),
             ("apps/cmdb/views/model.py", "default_group_id_permission"),
             ("apps/cmdb/services/transfer_authorization.py", "value"),
         ]:

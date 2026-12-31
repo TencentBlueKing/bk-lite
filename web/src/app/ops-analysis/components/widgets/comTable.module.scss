@@ -66,6 +66,21 @@
   }
 }
 
+// 矮卡里表头和第一行优先，分页仍可滚动到。只作用于仪表盘画布。
+@container dashboard-widget (height < 14rem) {
+  .opsTableScroll {
+    overflow-y: auto;
+
+    > :global([class*="customTable"]) > :global(.ant-table-wrapper) {
+      min-height: 4rem;
+    }
+
+    :global(.ant-table-cell) {
+      padding-block: 4px !important;
+    }
+  }
+}
+
 .screenDarkRoot {
   color: var(--ops-screen-table-text);
 }

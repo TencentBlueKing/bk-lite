@@ -179,6 +179,7 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
   const { supportedModules, moduleConfigs, fetchAppModules, moduleConfigLoading, moduleConfigError } = useModuleConfig({
     clientId: open && effectiveApp ? effectiveApp : null,
     suppressErrorNotification: true,
+    groupId: ruleOrgId ? String(ruleOrgId) : undefined,
   });
   const defaults = useMemo(
     () => createDefaultPermissionRule(supportedModules, moduleConfigs),

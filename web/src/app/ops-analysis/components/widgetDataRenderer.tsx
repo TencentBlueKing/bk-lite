@@ -43,6 +43,7 @@ import {
   readSavedSwitchValue,
   supportsComponentSwitch,
 } from "@/app/ops-analysis/utils/componentParamSwitch";
+import { prefersCatalogOptionDeps } from "@/app/ops-analysis/utils/componentFilterOptions";
 import ComposedSlotSwitch, {
   type ComposedSlotSwitchReport,
 } from "@/app/ops-analysis/components/composedSlotSwitch";
@@ -366,8 +367,10 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     onRawData?.(rawData, rawDataTicketRef.current);
   }, [isSceneWidget, onRawData, rawData, loading, tableLoading]);
   const effectiveComponentParams = useMemo(
-    () => mergeSavedDataSourceParams(dataSource?.params, config?.dataSourceParams),
-    [config?.dataSourceParams, dataSource?.params],
+    () => mergeSavedDataSourceParams(dataSource?.params, config?.dataSourceParams, {
+      preferCatalogOptionDeps: prefersCatalogOptionDeps(dataSource),
+    }),
+    [config?.dataSourceParams, dataSource],
   );
   const componentSwitchParam = useMemo(
     () => supportsComponentSwitch(chartType) ? findComponentSwitchParams(effectiveComponentParams)[0] : undefined,
@@ -717,6 +720,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         source.chartType,
         record?.params,
         source.dataSourceParams,
+        { preferCatalogOptionDeps: prefersCatalogOptionDeps(record) },
       ));
       const report = slotSwitches[slot];
       const gate = expectsSwitch ? report.gate : "ready" as const;

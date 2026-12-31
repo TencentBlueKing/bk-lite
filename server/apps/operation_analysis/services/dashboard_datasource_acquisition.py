@@ -20,17 +20,17 @@ from apps.core.logger import operation_analysis_logger as logger
 from apps.core.utils.numeric import int_or_default
 from apps.core.utils.projection import pick_attrs
 from apps.module_link.dashboard_intent import user_utterance
+from apps.operation_analysis.constants.import_export import SENSITIVE_PLACEHOLDER, is_sensitive_field_name
+
 # 旧版 OpsPilot 仍直接读取再次确认新建的匹配规则。
-from apps.operation_analysis.services.dashboard_origin import _RESTATE_CREATE_RE as _RESTATE_CREATE_RE
 from apps.operation_analysis.services.dashboard_origin import explicit_create as _explicit_create
+from apps.operation_analysis.services.dashboard_origin import is_confirm as _is_confirm
 from apps.operation_analysis.services.dashboard_origin import (
     origin_decision,
     specified_origin_matches,
     utterance_selects_source,
     utterance_supplies_origin,
 )
-from apps.operation_analysis.services.dashboard_origin import is_confirm as _is_confirm
-from apps.operation_analysis.constants.import_export import SENSITIVE_PLACEHOLDER, is_sensitive_field_name
 from apps.operation_analysis.services.dashboard_proposal_service import displayable_query
 
 _LEDGER_SALT = "operation_analysis.dashboard_data_origin.v1"
@@ -544,11 +544,7 @@ def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=N
             actor,
             team_id,
             action=action,
-            message=(
-                "没有指定具体来源。直接配置，不要让用户选数据源。没有保存。"
-                if action == "configure"
-                else "有多条数据源都能表达。选定后再配，没有保存。"
-            ),
+            message=("没有指定具体来源。直接配置，不要让用户选数据源。没有保存。" if action == "configure" else "有多条数据源都能表达。选定后再配，没有保存。"),
             choices=[_choice(source) for source in _unique_sources(candidates)],
             secrets=secrets,
         )
@@ -1592,7 +1588,7 @@ def proposal_source_ids(proposal) -> list[int]:
 
 
 def bound_origin_facts(source_ids, group_ids) -> list[dict]:
-    """给原话核对用的类型、地址和定义查询。不含凭据。"""
+    """给原话核对用的目录信息、地址和定义查询，不传连接凭据。"""
     ids = []
     for raw in source_ids or []:
         number = _positive_id(raw)
@@ -1613,7 +1609,9 @@ def _public_origin(source) -> dict:
     source_type = str(source.source_type or "")
     overrides = source.connection_overrides if isinstance(source.connection_overrides, dict) else {}
     query_config = source.query_config if isinstance(source.query_config, dict) else {}
-    fact = {"id": source.id, "source_type": source_type}
+    fact = {"id": source.id, "source_type": source_type, "name": source.name}
+    if source.desc:
+        fact["desc"] = source.desc
     if source_type in {"mysql", "postgresql"}:
         config = _stored_connection_config(source)
         host = str(config.get("host") or "").strip()

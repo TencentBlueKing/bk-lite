@@ -4,26 +4,15 @@ from apps.console_mgmt.models import UserAppSet
 
 
 class AppConfigItemSerializer(serializers.Serializer):
-    """单条应用配置项的结构校验器"""
+    """保存边界：每项必须是对象且带可解析的整数 id。"""
 
-    name = serializers.CharField(max_length=255)
-    is_build_in = serializers.BooleanField(default=False)
-    visible = serializers.BooleanField(default=True)
-    order = serializers.IntegerField(required=False, allow_null=True)
-    description = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    tags = serializers.ListField(
-        child=serializers.CharField(max_length=255),
-        required=False,
-        default=list,
-    )
-    url = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    logo = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    id = serializers.IntegerField()
 
 
 class UserAppSetSerializer(serializers.ModelSerializer):
-    """用户应用配置集序列化器"""
+    """用户应用配置集序列化器。库中 app_config_list 为有序整数 ID。"""
 
-    app_config_list = AppConfigItemSerializer(many=True)
+    app_config_list = serializers.ListField(child=serializers.IntegerField())
 
     class Meta:
         model = UserAppSet

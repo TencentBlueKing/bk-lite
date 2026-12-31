@@ -167,6 +167,7 @@ class _Completions:
             call_kwargs["system"] = system
         response = self._client.messages.create(**call_kwargs)
         text = _extract_text(response)
+        reason = response.get("stop_reason") if isinstance(response, dict) else getattr(response, "stop_reason", None)
         return SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
+            choices=[SimpleNamespace(message=SimpleNamespace(content=text), finish_reason=reason)],
         )

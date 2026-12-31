@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.common.internal_output import strict_format
 from apps.opspilot.models import KnowledgePage, PageVersion, WikiGeneration, WikiGenerationIndexEntry
 from apps.opspilot.services.wiki.build_service import BuildOutputInvalid
 from apps.opspilot.services.wiki.title_service import COMMON_TITLE_ALIASES, compact_title_key, title_identity_key
@@ -20,6 +21,23 @@ _MAX_OLD_EVIDENCE_TOKENS = 8000
 _CONFLICT_OUTPUT_RESERVE = 4000
 _CONFLICT_INPUT_TOKEN_LIMIT = 12000
 _CONFLICT_LLM_MAX_ATTEMPTS = 2
+_RELATIONS = ("unchanged", "supplement", "conflict", "unrelated")
+_COMPARISON_FIELDS = {
+    "incoming_index": {"type": "integer"},
+    "old_page_id": {"type": "integer"},
+    "same_subject": {"type": "boolean"},
+    "relation": {"type": "string", "enum": list(_RELATIONS)},
+    "reason": {"type": "string"},
+}
+_COMPARISON_FORMAT = strict_format(
+    "wiki_conflict",
+    {
+        "comparisons": {
+            "type": "array",
+            "items": {"type": "object", "properties": _COMPARISON_FIELDS, "required": list(_COMPARISON_FIELDS), "additionalProperties": False},
+        }
+    },
+)
 _MIN_BODY_EVIDENCE_TOKENS = 256
 _TOKEN_RE = re.compile(r"[\w\-]{2,}", re.UNICODE)
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+)$", re.MULTILINE)
@@ -257,7 +275,7 @@ def _truncate_to_token_budget(value, token_budget):
 def _conflict_prompt_prefix():
     return (
         "批量比较新旧知识。只有相同限定条件下事实互斥才是 conflict；新增兼容细节是 supplement；"
-        "事实等价是 unchanged；主题不同是 unrelated。只输出 JSON："
+        "事实等价是 unchanged；主题不同是 unrelated。仅 unrelated 时 same_subject 为 false。只输出 JSON："
         '{"comparisons":[{"incoming_index":0,"old_page_id":1,'
         '"same_subject":true,"relation":"unchanged|supplement|conflict|unrelated",'
         '"reason":"..."}]}。不得遗漏输入 pair。\n\n'
@@ -272,7 +290,7 @@ def _bounded_conflict_prompt(evidence, pages_data, input_token_limit):
         selected = list(evidence)
         body_token_limit = None
     else:
-        input_token_limit = max(int(input_token_limit), 0)
+        input_token_limit = max(int(input_token_limit) - estimate_tokens(json.dumps(_COMPARISON_FORMAT)), 0)
         prefix_tokens = estimate_tokens(prefix + "[]")
         selected = []
         body_token_limit = 0
@@ -322,8 +340,8 @@ def _bounded_conflict_prompt(evidence, pages_data, input_token_limit):
                 },
             }
         )
-    prompt = prefix + json.dumps(prompt_items, ensure_ascii=False)
-    if input_token_limit is not None and estimate_tokens(prompt) > input_token_limit:
+    prompt = json.dumps(prompt_items, ensure_ascii=False)
+    if input_token_limit is not None and estimate_tokens(prefix + prompt) > input_token_limit:
         return "", [], ()
     return prompt, prompt_items, tuple(sorted({item["old_page_id"] for item in selected}))
 
@@ -337,24 +355,27 @@ def _parse_comparisons(raw, allowed_pairs):
         payload = json.loads(text[start : end + 1])
     except (TypeError, ValueError):
         return {}
+    items = payload.get("comparisons") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        return {}
     results = {}
-    for item in payload.get("comparisons") or []:
+    for item in items:
         if not isinstance(item, dict):
             continue
-        try:
-            pair = (int(item.get("incoming_index")), int(item.get("old_page_id")))
-        except (TypeError, ValueError):
+        pair = (item.get("incoming_index"), item.get("old_page_id"))
+        if not all(type(value) is int for value in pair) or pair not in allowed_pairs:
             continue
         relation = item.get("relation")
-        if pair not in allowed_pairs or relation not in {"unchanged", "supplement", "conflict", "unrelated"}:
+        same_subject = item.get("same_subject")
+        if relation not in _RELATIONS or not isinstance(same_subject, bool) or same_subject != (relation != "unrelated"):
             continue
-        same_subject = bool(item.get("same_subject"))
-        if relation in {"conflict", "supplement", "unchanged"} and not same_subject:
-            relation = "unrelated"
+        reason = item.get("reason", "")
+        if not isinstance(reason, str):
+            continue
         results[pair] = {
             "same_subject": same_subject,
             "relation": relation,
-            "reason": str(item.get("reason") or "").strip()[:500],
+            "reason": reason.strip()[:500],
         }
     return results
 
@@ -417,6 +438,8 @@ def _invoke_conflict_comparison(invoke_llm, llm_model_id, prompt, budget, *, can
                 budget=budget,
                 stage=stage,
                 output_reserve=_CONFLICT_OUTPUT_RESERVE,
+                response_format=_COMPARISON_FORMAT,
+                system=_conflict_prompt_prefix(),
             )
         except WikiBudgetExceeded:
             if attempt == 1:

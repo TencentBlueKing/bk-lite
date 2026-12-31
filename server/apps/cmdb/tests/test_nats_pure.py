@@ -1,6 +1,6 @@
 """CMDB NATS 处理器纯辅助函数覆盖测试。
 
-对照 specs/capabilities/legacy-prd-cmdb-资产.md：资产实例展示格式化、变更趋势时间分桶。
+资产实例展示格式化、变更趋势时间分桶。
 """
 
 import datetime
@@ -13,7 +13,7 @@ from django.utils import timezone
 from apps.cmdb.nats import nats as N
 
 
-@patch.object(N, "_build_nats_permission_map", return_value=None)
+@patch.object(N, "_build_nats_instance_count_permission", return_value=None)
 @patch.object(N, "_build_nats_model_permission_map", return_value=None)
 @pytest.mark.unit
 def test_get_cmdb_statistics_keeps_complete_zero_schema_without_permission(model_permission_mock, instance_permission_mock):

@@ -25,6 +25,7 @@ import {
 import { buildCanvasFilterDefinitions } from "@/app/ops-analysis/utils/buildCanvasFilterDefinitions";
 import { canvasFilterSource, createCanvasFilterSync } from "@/app/ops-analysis/utils/canvasFilterSource";
 import { readDataVariables } from "@/app/ops-analysis/utils/dataVariable";
+import { createApplication3DWallConfig } from "@/app/ops-analysis/utils/application3DWallConfig";
 import { getScreenWidgetDefinition } from "../constants/widgets";
 import { omitForeignChartTypeFields } from "@/app/ops-analysis/components/widgetConfig/utils/submitConfig";
 import {
@@ -199,6 +200,9 @@ export const createScreenWidgetItem = (
       appearance: getDefaultScreenWidgetAppearance(chartType),
       ...(isSceneWidgetType(chartType)
         ? { sceneWidgetType: chartType }
+        : {}),
+      ...(chartType === "application3D"
+        ? { application3DWall: createApplication3DWallConfig() }
         : {}),
     },
   };

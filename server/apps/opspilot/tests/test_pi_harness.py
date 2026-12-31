@@ -141,12 +141,15 @@ async def test_anthropic_json_roundtrip(endpoint):
         ]
     )
     session = Session()
-    request = RunRequest(protocol_type="anthropic", vendor_type="other", openai_api_base=url, openai_api_key="sentinel", user_message="hi")
+    request = RunRequest(
+        protocol_type="anthropic", vendor_type="other", openai_api_base=url, openai_api_key="sentinel", user_message="hi", temperature=None
+    )
     answer, events = await drive(request, session)
     assert answer == "done"
     assert session.calls == [("lookup", {"word": "ok"}, "tool_1")]
     assert calls[0][0] == "/v1/messages" and calls[0][1]["x-api-key"] == "sentinel"
     assert calls[0][2]["stream"] is False
+    assert all("temperature" not in body for _, _, body in calls)
     assert {tool["name"] for tool in calls[1][2]["tools"]} == {"tool_search", "lookup"}
     assert "host result" in str(calls[2][2]["messages"][-1])
 
@@ -290,6 +293,103 @@ async def test_terminal_tool_stops_same_batch(endpoint):
     assert len(calls) == 1 and answer == "rejected"
     assert [item[-1] for item in session.calls] == ["call_lookup"]
     assert [e.data["id"] for e in events if e.type == "tool_end"] == ["call_lookup"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("rejected", "state", "code", "notice"),
+    [
+        (False, "failed", "TOOL_FAILED", "工具访问受阻"),
+        (True, "rejected", "APPROVAL_REJECTED", "未获批准"),
+    ],
+)
+async def test_failed_tool_stop_does_not_finish_as_success(endpoint, monkeypatch, rejected, state, code, notice):
+    from unittest.mock import AsyncMock
+
+    from langchain_core.tools import tool
+
+    from apps.opspilot.harness.delivery import agui_stream, execute
+    from apps.opspilot.services import pi_tools
+
+    url, calls, replies = endpoint
+    invoked = []
+
+    @tool
+    def lookup():
+        """Query a restricted test resource."""
+        invoked.append(True)
+        return '{"error":"authentication failed"}'
+
+    monkeypatch.setattr(pi_tools.ToolsLoader, "load_tools", lambda *args: [lookup])
+    monkeypatch.setattr(pi_tools, "wait_for_approval", AsyncMock(return_value={"decision": "reject"}))
+    monkeypatch.setattr("apps.opspilot.utils.execution_interrupt._check_interrupt_in_database_async", AsyncMock(return_value=False))
+    request = RunRequest(
+        openai_api_base=url,
+        user_message="查询资源",
+        thread_id="test",
+        tools_servers=[{"name": "lookup", "url": "langchain:lookup"}],
+        approval_config={"enabled": rejected},
+    )
+    for _ in range(2):
+        replies.extend([openai(None, "tool_search", query="lookup"), openai(None, "lookup")])
+    result = await execute(request)
+    events = [json.loads(frame[5:]) async for frame in agui_stream(request) if frame.startswith("data:")]
+    assert len(calls) == 4 and invoked == ([] if rejected else [True, True])
+    assert result.state == state and notice in result.message
+    assert result.llm_call_count == 2 and result.total_tokens == 48
+    assert [e["type"] for e in events if e["type"].startswith("RUN_")] == ["RUN_STARTED", "RUN_ERROR"]
+    assert events[-1]["code"] == code and events[-1]["message"] == result.message
+    assert "authentication failed" not in result.message
+
+
+def test_chat_uses_provider_sampling_on_every_model_call(endpoint, mocker):
+    from types import SimpleNamespace
+
+    from apps.opspilot.enum import SkillTypeChoices
+    from apps.opspilot.services.chat_service import ChatService
+
+    url, calls, replies = endpoint
+    model = SimpleNamespace(
+        pk=1,
+        openai_api_base=url,
+        openai_api_key="sentinel",
+        model_name="haro-1m",
+        protocol_type="openai",
+        vendor_id=None,
+        context_window_tokens=128000,
+    )
+    mocker.patch("apps.opspilot.services.chat_service.LLMModel.objects.get", return_value=model)
+    replies.extend([openai(None, "tool_search", query="lookup"), openai("完成")])
+    result, _, _ = ChatService.invoke_chat(
+        {
+            "llm_model": 1,
+            "skill_type": SkillTypeChoices.BASIC_TOOL,
+            "skill_prompt": "运维助手",
+            "user_id": 1,
+            "user_message": "查找可用工具",
+            "chat_history": [],
+            "temperature": 0.2,
+        }
+    )
+    assert result["success"] and result["message"] == "完成"
+    assert len(calls) == 2
+    assert all("temperature" not in body for _, _, body in calls)
+
+
+@pytest.mark.parametrize("state,code", [("failed", "TOOL_FAILED"), ("rejected", "APPROVAL_REJECTED"), ("waiting_user", None)])
+def test_chat_service_keeps_non_streaming_outcome_and_usage(mocker, state, code):
+    from apps.opspilot.harness.types import RunResult
+    from apps.opspilot.services.chat_service import ChatService
+
+    mocker.patch("apps.opspilot.services.chat_service.LLMModel.objects.get")
+    mocker.patch.object(ChatService, "format_chat_server_kwargs", return_value=({}, {}, {}))
+    response = RunResult(state=state, message="操作说明", total_tokens=23, llm_call_count=1)
+    mocker.patch("apps.opspilot.services.chat_service.execute", return_value=response)
+    result, _, _ = ChatService.invoke_chat({"llm_model": 1, "skill_type": "test"})
+    assert result["success"] is (code is None)
+    assert result.get("error_type") == code
+    assert result["message"] == response.message
+    assert result["total_tokens"] == 23 and result["llm_call_count"] == 1
 
 
 def test_tool_schema_counts_towards_history_threshold_and_hard_limit():
@@ -762,6 +862,7 @@ async def test_tool_search_never_dispatches_unverified_calls(mode):
     name = "other" if mode in {"terminal", "duplicate"} else "lookup"
     result = await registry.call(name, {"word": "new"}, "switch" if mode == "duplicate" else "stale")
     assert result["stop"] and result["error"] and not session.calls
+    assert getattr(session, "terminal_failed", False) is (mode != "terminal")
 
 
 @pytest.mark.asyncio
@@ -921,8 +1022,10 @@ async def test_progress_contract_only_applies_to_interactive_windows(endpoint, i
     assert answer == "完成" and len(calls) == 1
     system = str([item["content"] for item in calls[0][2]["messages"] if item["role"] == "system"])
     assert ("阶段进展" in system) == inline
-    assert ("本轮真实回执" in system) == inline
+    assert system.count("本轮真实回执") == 1
     assert ("统一答复" in system) == inline
+    assert system.count("遵守用户指定的输出格式") == 1
+    assert "可直接解析" in system
 
 
 @pytest.mark.django_db(transaction=True)
@@ -995,3 +1098,140 @@ def test_verified_word_delivery_from_trend(endpoint, monkeypatch, text_only):
     document = Document(BytesIO(asset.file.read()))
     assert any(len(t.rows) == 261 for t in document.tables)
     assert "missing-host" in document.element.xml
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("zone, expected", [("America/Los_Angeles", "2025-12-31T16:15:00-08:00"), ("invalid/zone", "2026-01-01T08:15:00+08:00")])
+async def test_turn_clock_uses_user_zone_once_across_steps(endpoint, monkeypatch, zone, expected):
+    from datetime import UTC, datetime
+    from unittest.mock import Mock
+
+    from apps.opspilot.metis.llm.tools.date import current_time
+
+    url, calls, replies = endpoint
+    replies.extend([openai(None, "tool_search", query="lookup"), openai("done")])
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 1, 1, 0, 15, tzinfo=UTC)
+    clock.localtime.side_effect = current_time.django_timezone.localtime
+    monkeypatch.setattr(current_time, "django_timezone", clock)
+    request = RunRequest(openai_api_base=url, openai_api_key="test", user_message="查询", extra_config={"user_timezone": zone})
+    await drive(request, Session())
+    assert len(calls) == 2
+    for _, _, body in calls:
+        assert str(body["messages"]).count(expected) == 1
+        assert "invalid/zone" not in str(body)
+    clock.now.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved", [True, False])
+async def test_only_host_saved_result_offers_available_readers_at_next_model_call(endpoint, saved):
+    url, calls, replies = endpoint
+
+    class FileSession(Session):
+        async def call(self, name, args, call_id):
+            return {"content": "Tool result too large, saved to /large_tool_results/x", "saved": saved}
+
+    session = FileSession()
+    session.tools = [
+        {**Session.tools[0], "active": True},
+        *[{**Session.tools[0], "name": name} for name in ("grep", "read_file", "edit_file")],
+    ]
+    replies.extend([openai(None, "lookup", word="storage"), openai("完成")])
+    answer, _ = await drive(RunRequest(openai_api_base=url, user_message="查阅", model="bound-model"), session)
+    assert answer == "完成"
+    offered = [{tool["function"]["name"] for tool in payload["tools"]} for _, _, payload in calls]
+    assert offered[0] == {"lookup", "tool_search"}
+    assert offered[1] == (offered[0] | {"grep", "read_file"} if saved else offered[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["openai", "anthropic"])
+async def test_host_evidence_is_input_context_not_a_sample_assistant_reply(endpoint, protocol):
+    url, calls, replies = endpoint
+    if protocol == "anthropic":
+        replies.append(
+            {
+                "id": "msg_1",
+                "model": "model",
+                "role": "assistant",
+                "type": "message",
+                "usage": {"input_tokens": 5, "output_tokens": 4},
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "done"}],
+            }
+        )
+    else:
+        replies.append(openai("done"))
+    session = Session()
+    session.evidence = [{"tool": "lookup", "result": "origin-sentinel </tool_context>"}]
+    request = RunRequest(protocol_type=protocol, openai_api_base=url, openai_api_key="test", user_message="继续查询")
+    answer, _ = await drive(request, session)
+    assert answer == "done"
+    messages = calls[0][2]["messages"]
+    (source,) = [m for m in messages if "origin-sentinel" in str(m)]
+    assert source["role"] == "user" and source == messages[-2]
+    assert source["content"].count("</tool_context>") == 1
+    assert messages[-1]["role"] == "user" and "继续查询" in str(messages[-1]["content"])
+
+
+@pytest.mark.asyncio
+async def test_query_guidance_follows_gateway_visibility(endpoint):
+    from apps.opspilot.metis.llm.tools.openapi_http import openapi_http
+
+    url, calls, replies = endpoint
+    session = Session()
+    session.tools = [dict(Session.tools[0], name=openapi_http.name, description=openapi_http.description)]
+    replies.extend([openai("", "tool_search", query=openapi_http.name), openai("完成")])
+    await drive(RunRequest(openai_api_base=url, user_message="查看平台数据"), session)
+    before, after = (body for _, _, body in calls)
+    assert "不应模拟或执行实际系统行为" not in before["messages"][0]["content"]
+    assert "records_path" not in json.dumps(before)
+    gateway = next(t["function"] for t in after["tools"] if t["function"]["name"] == openapi_http.name)
+    assert "records_path" in gateway["description"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("publish", [True, False])
+async def test_workspace_completion_is_not_a_download_receipt(endpoint, monkeypatch, publish):
+    from langchain_core.tools import tool
+
+    from apps.opspilot.harness.delivery import execute
+    from apps.opspilot.metis.llm.tools.python.executor import python_execute_direct
+    from apps.opspilot.services.pi_tools import ToolsLoader
+
+    @tool
+    def generate_attachment_file(filename: str, sandbox_path: str) -> str:
+        """Publish a completed file."""
+        assert filename == sandbox_path == "summary.txt"
+        return json.dumps(
+            {
+                "attachment_asset_id": 1,
+                "attachment_id": "a1",
+                "filename": filename,
+                "file_url": "/api/proxy/opspilot/bot_mgmt/workflow_attachment/download/private-sentinel/",
+                "mime_type": "text/plain",
+            }
+        )
+
+    url, calls, replies = endpoint
+    monkeypatch.setattr(ToolsLoader, "load_tools", lambda *args: [python_execute_direct, generate_attachment_file])
+    req = RunRequest(
+        openai_api_base=url,
+        user_message="生成一个 TXT 文件" if publish else "帮我算一下",
+        tools_servers=[{"name": "attachment_file", "url": "langchain:attachment_file"}],
+    )
+    replies.extend(
+        [
+            openai(None, "tool_search", query="python_execute_direct"),
+            openai(None, "python_execute_direct", code="from pathlib import Path; print(Path('summary.txt').write_text('hello'))"),
+            openai("临时文件已写入。"),
+        ]
+    )
+    if publish:
+        replies.extend([openai(None, "generate_attachment_file", filename="summary.txt", sandbox_path="summary.txt"), openai("已交付。")])
+    result = await execute(req)
+    assert len(calls) == (5 if publish else 3)
+    assert [a["filename"] for a in result.artifacts] == (["summary.txt"] if publish else [])
+    assert result.message == ("已交付。" if publish else "临时文件已写入。")
+    assert "private-sentinel" not in str(calls)

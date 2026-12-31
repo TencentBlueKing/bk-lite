@@ -201,6 +201,7 @@ interface ApplicationTopologyGraphViewProps {
   centerId: string;
   nodes: ApplicationTopologySourceNode[];
   links: ApplicationTopologySourceLink[];
+  depth?: number;
   usesScreenTheme: boolean;
   chartThemeMode?: OpsChartThemeMode;
   shareMode: boolean;
@@ -214,6 +215,7 @@ const ApplicationTopologyGraphView = ({
   centerId,
   nodes,
   links,
+  depth,
   usesScreenTheme,
   chartThemeMode,
   shareMode,
@@ -295,12 +297,13 @@ const ApplicationTopologyGraphView = ({
           nodes,
           links,
           laneWidth: nextLane,
+          depth,
         });
         return { width: measured.width, height: measured.height };
       },
     });
-    return buildApplicationTopologyLayout({ centerId, nodes, links, laneWidth });
-  }, [centerId, links, nodes, viewport.visualHeight, viewport.visualWidth]);
+    return buildApplicationTopologyLayout({ centerId, nodes, links, laneWidth, depth });
+  }, [centerId, depth, links, nodes, viewport.visualHeight, viewport.visualWidth]);
   const structureKey = `${centerId}|${layout.nodes.map((node) => node.id).join(',')}`;
   const structureRef = useRef(structureKey);
   if (structureRef.current !== structureKey) {

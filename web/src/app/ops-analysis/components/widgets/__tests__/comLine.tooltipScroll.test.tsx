@@ -9,6 +9,7 @@ const chartSpy = vi.hoisted(() => ({
       confine?: boolean;
       hideDelay?: number;
       trigger?: string;
+      formatter?: (params: unknown) => string;
       position?: (
         point: number[],
         params: unknown,
@@ -146,6 +147,51 @@ describe('ComLine multi-series tooltip', () => {
       symbol: 'none',
       symbolSize: 0,
     });
+  });
+
+  it('keeps a long series name from squeezing the marker or hiding the value', async () => {
+    const longName = 'CPU 使用率 - host-ecom-inventory-01-very-long-instance-name';
+    render(
+      <ComLine
+        rawData={{
+          [longName]: [['2026-09-04 09:11', 64.64]],
+        }}
+        loading={false}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const html = chartSpy.option?.tooltip?.formatter?.([
+      {
+        axisValueLabel: '2026-09-04 09:11',
+        color: '#5B8FF9',
+        seriesIndex: 0,
+        seriesName: longName,
+        seriesType: 'line',
+        value: 64.64,
+      },
+    ]);
+    expect(html).toBeTruthy();
+
+    const host = document.createElement('div');
+    host.innerHTML = html ?? '';
+    const row = host.querySelector('[data-axis-tooltip-series]');
+    const spans = row?.querySelectorAll(':scope > span') ?? [];
+    expect(spans).toHaveLength(3);
+    expect(spans[0]?.getAttribute('style')).toContain('flex-shrink: 0');
+    expect(spans[1]?.textContent).toBe(longName);
+    expect(spans[1]?.getAttribute('style')).toContain('min-width: 0');
+    expect(spans[1]?.getAttribute('style')).toContain('overflow: hidden');
+    expect(spans[1]?.getAttribute('style')).toContain('text-overflow: ellipsis');
+    expect(spans[1]?.getAttribute('style')).toContain('white-space: nowrap');
+    expect(spans[2]?.textContent).toBe(': 64.64');
+    expect(spans[2]?.getAttribute('style')).toContain('flex-shrink: 0');
+    expect(spans[2]?.getAttribute('style')).toContain('white-space: nowrap');
+    expect(row?.getAttribute('style')).toContain('min-width: 0');
+    expect(row?.getAttribute('style')).toContain('max-width: 100%');
   });
 
   it('keeps the line option stable and merges series instead of replacing the chart', () => {

@@ -90,7 +90,17 @@ COLLECT_MODEL_DETAIL_FIELDS = (
 )
 
 
-class CollectModelSerializer(AuthSerializer):
+class CollectTaskPermissionSerializerMixin:
+    def get_permissions(self, instance):
+        request = self.context.get("request")
+        if request is None:
+            return []
+        from apps.cmdb.services.collect_task_permission import summarize_request_grants, task_permission_list
+
+        return task_permission_list(instance, summarize_request_grants(request))
+
+
+class CollectModelSerializer(CollectTaskPermissionSerializerMixin, AuthSerializer):
     STRICT_PLATFORM_TARGET_MODELS = frozenset({"sangforscp", "sangforhci"})
     TRUSTED_INSTANCE_SNAPSHOT_FIELDS = {
         "inst_uuid",
@@ -1087,7 +1097,7 @@ class CollectModelDetailSerializer(CollectModelSerializer):
         fields = COLLECT_MODEL_DETAIL_FIELDS
 
 
-class CollectModelIdStatusSerializer(AuthSerializer):
+class CollectModelIdStatusSerializer(CollectTaskPermissionSerializerMixin, AuthSerializer):
     permission_key = PERMISSION_TASK
 
     class Meta:
@@ -1095,7 +1105,7 @@ class CollectModelIdStatusSerializer(AuthSerializer):
         fields = ("model_id", "driver_type", "exec_status", "params")
 
 
-class CollectModelLIstSerializer(AuthSerializer):
+class CollectModelLIstSerializer(CollectTaskPermissionSerializerMixin, AuthSerializer):
     permission_key = PERMISSION_TASK
     message = serializers.SerializerMethodField()
     open_collect = serializers.SerializerMethodField()

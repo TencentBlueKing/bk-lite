@@ -201,7 +201,7 @@ _SKIP_NOTICES = {
     "query-type": "引用的参数不能作为筛选值，这条上游没有改上。",
     "query-ambiguous": "同名筛选有多条，请按来源选定具体一项；这条上游没有改上。",
     "query-cycle": "查询入参存在循环，这条上游没有改上。",
-    "query-depth": "查询入参依赖超过 3 级，这条上游没有改上。",
+    "query-depth": "查询入参依赖超过 4 级，这条上游没有改上。",
     "query-invalid": "查询入参值无效，这条上游没有改上。",
     "options-source-invalid": "选项来源无效，下拉来源没有写入。",
     "static-options-invalid": "自定义选项不完整或选项值重复，选项没有写入。",

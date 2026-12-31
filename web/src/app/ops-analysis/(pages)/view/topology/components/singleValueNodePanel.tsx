@@ -11,7 +11,7 @@ import React, {
 import { useDataSourceManager } from '@/app/ops-analysis/hooks/useDataSource';
 import { useSingleValueConfig } from '@/app/ops-analysis/hooks/useSingleValueConfig';
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
-import { applyParamInputOverrides, discardLinkedFilterDrafts } from '@/app/ops-analysis/utils/componentFilterOptions';
+import { applyParamInputOverrides, discardLinkedFilterDrafts, prefersCatalogOptionDeps } from '@/app/ops-analysis/utils/componentFilterOptions';
 import type { DatasourceItem, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import type { FilterBindings } from '@/app/ops-analysis/types/dashBoard';
 import type {
@@ -82,7 +82,12 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
 
   const [overrides, setOverrides] = useState<ParamItem[]>([]);
   const selectedDataSource = React.useMemo(() => catalog && overrides.length
-    ? { ...catalog, params: applyParamInputOverrides(catalog.params, overrides) }
+    ? {
+      ...catalog,
+      params: applyParamInputOverrides(catalog.params, overrides, {
+        preferCatalogOptionDeps: prefersCatalogOptionDeps(catalog),
+      }),
+    }
     : catalog, [catalog, overrides]);
 
   const singleValueConfig = useSingleValueConfig({

@@ -36,12 +36,21 @@ class Instance(serializers.Serializer):
     monitor_object_id = serializers.IntegerField(help_text="所属监控对象 ID。")
     ip = serializers.CharField(allow_null=True, allow_blank=True, help_text="接入 IP，未配置时可为空。")
     is_active = serializers.BooleanField(help_text="实例是否启用。")
+    interval_seconds = serializers.IntegerField(help_text="实例配置的采集间隔，单位秒。实际采样时间以指标数据为准。")
     node_id = serializers.CharField(allow_null=True, allow_blank=True, help_text="关联节点 ID，未关联时为空。")
     cmdb_id = serializers.CharField(allow_null=True, allow_blank=True, help_text="配置实例 ID，未关联时为空。")
     cloud_region_id = serializers.IntegerField(allow_null=True, help_text="云区域 ID，未配置为 null。")
 
 
+class InstanceCount(serializers.Serializer):
+    monitor_object_id = serializers.IntegerField(help_text="所属监控对象 ID。")
+    monitor_object_name = serializers.CharField(allow_null=True, help_text="目录可见时的对象名，不可见时为 null。")
+    count = serializers.IntegerField(help_text="当前筛选下该类型的实例总数，与页码无关。")
+
+
 class Instances(CatalogPage):
+    published_examples = ({"count": 0, "page": 1, "page_size": 20, "items": [], "by_monitor_object": []},)
+    by_monitor_object = InstanceCount(many=True, help_text="当前筛选下按监控对象统计的实例数，合计等于 count。")
     items = Instance(many=True, help_text="所属组织可见的实例，按 ID 升序。")
 
 
@@ -185,7 +194,10 @@ class QueryResult(serializers.Serializer):
 
 
 class Snapshot(serializers.Serializer):
-    host_count = serializers.IntegerField(help_text="参与统计的授权主机数。")
+    host_count = serializers.IntegerField(help_text="请求范围内的授权主机总数，含无样本主机。")
+    cpu_host_count = serializers.IntegerField(help_text="实际参与 CPU 均值计算的主机数。")
+    memory_host_count = serializers.IntegerField(help_text="实际参与内存均值计算的主机数。")
+    disk_host_count = serializers.IntegerField(help_text="实际参与磁盘均值计算的主机数。")
     avg_cpu = serializers.FloatField(allow_null=True, help_text="CPU 平均使用率，单位 %，无数据为 null。")
     avg_memory = serializers.FloatField(allow_null=True, help_text="内存平均使用率，单位 %，无数据为 null。")
     avg_disk = serializers.FloatField(allow_null=True, help_text="磁盘平均使用率，单位 %，无数据为 null。")
@@ -202,6 +214,9 @@ class HostSnapshot(QueryResult):
             "message": "",
             "data": {
                 "host_count": 2,
+                "cpu_host_count": 2,
+                "memory_host_count": 2,
+                "disk_host_count": 1,
                 "avg_cpu": 40.5,
                 "avg_memory": 60.1,
                 "avg_disk": 30.2,
@@ -212,7 +227,7 @@ class HostSnapshot(QueryResult):
             },
         },
     )
-    data = Snapshot(help_text="授权主机的资源汇总。")
+    data = Snapshot(help_text="各指标仅对有样本主机取均值，指定时间窗时先求每台主机的窗口均值，再按主机等权平均。")
 
 
 class Ranking(serializers.Serializer):
@@ -298,8 +313,10 @@ class InstanceMetrics(QueryResult):
 
 
 class Segment(serializers.Serializer):
+    active_at_window_end = serializers.BooleanField(required=False, allow_null=True, help_text="该告警在查询截止时是否仍活动，未来或结束时间不明时为 null。status 为当前记录状态。")
+    monitor_obj_id = serializers.CharField(required=False, help_text="跨对象查询时返回对应的监控对象 ID。")
     id = serializers.IntegerField(help_text="告警 ID。")
-    policy_id = serializers.IntegerField(allow_null=True, help_text="来源策略 ID。")
+    policy_id = serializers.IntegerField(allow_null=True, help_text="来源监控策略 ID。策略组有独立的组 ID。")
     monitor_instance_id = serializers.CharField(allow_blank=True, help_text="触发告警的监控实例 ID。")
     monitor_instance_name = serializers.CharField(allow_blank=True, help_text="监控实例名称。")
     metric_instance_id = serializers.CharField(allow_blank=True, help_text="指标中的实例标识。")
@@ -316,7 +333,14 @@ class Segment(serializers.Serializer):
     updated_at = serializers.CharField(allow_null=True, help_text="告警更新时间，ISO 8601。")
 
 
+class MonitorQueryScope(serializers.Serializer):
+    monitor_object_id = serializers.IntegerField(help_text="本次查询的监控对象 ID。")
+    monitor_object_name = serializers.CharField(help_text="目录中的监控对象名称。")
+
+
 class SegmentPage(PageResponseSerializer):
+    scope = serializers.CharField(required=False, help_text="all_authorized 表示跨全部授权监控对象查询。")
+    query_scope = MonitorQueryScope(required=False, help_text="目录中可见的查询对象，空页也返回。")
     items = Segment(many=True, help_text="按开始时间、创建时间和 ID 降序的告警时间段。")
 
 

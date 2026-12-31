@@ -75,7 +75,7 @@
 [[processors.enum]]
     namepass = ["snmp"]
     [processors.enum.tagpass]
-        brand = ["bluecat"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "network_service_bluecat_dns_state"
         dest = "network_service_bluecat_dns_state"

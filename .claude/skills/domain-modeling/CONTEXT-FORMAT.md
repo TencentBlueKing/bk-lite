@@ -31,6 +31,6 @@ _Avoid_: Client, buyer, account
 
 ## Repository layout
 
-Use exactly one `CONTEXT.md` at the repository root. Do not create per-product glossaries or a context map. Cross-product relationships belong in concise glossary definitions, capability rules stay in `specs/capabilities/`, and hard-to-reverse decisions go to `docs/adr/`.
+Use exactly one `CONTEXT.md` at the repository root. Do not create per-product glossaries or a context map. Cross-product relationships belong in concise glossary definitions, current architecture and runtime boundaries stay in `docs/ard/`, engineering rules stay in `docs/engineering/`, and hard-to-reverse decisions go to `docs/adr/`.
 
 If the root file does not exist, create it lazily when the first term is resolved.

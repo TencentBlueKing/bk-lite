@@ -257,22 +257,26 @@ def _parse_semantic_overviews(raw, allowed_page_ids_by_scope):
         payload = json.loads(text[start : end + 1])
     except (TypeError, ValueError):
         return {}
+    overviews = payload.get("overviews") if isinstance(payload, dict) else None
+    if not isinstance(overviews, list):
+        return {}
     result = {}
-    for item in payload.get("overviews") or []:
+    for item in overviews:
         if not isinstance(item, dict):
             continue
-        scope_key = str(item.get("scope_key") or "")
-        semantic_text = str(item.get("text") or "").strip()
-        if scope_key not in allowed_page_ids_by_scope or not semantic_text:
+        scope_key, semantic_text = item.get("scope_key"), item.get("text")
+        if not isinstance(scope_key, str) or scope_key not in allowed_page_ids_by_scope:
             continue
-        try:
-            referenced = {int(page_id) for page_id in (item.get("referenced_page_ids") or [])}
-        except (TypeError, ValueError):
+        if not isinstance(semantic_text, str) or not semantic_text.strip():
             continue
+        page_ids = item.get("referenced_page_ids")
+        if not isinstance(page_ids, list) or not all(type(page_id) is int for page_id in page_ids):
+            continue
+        referenced = set(page_ids)
         if not referenced.issubset(allowed_page_ids_by_scope[scope_key]):
             continue
         result[scope_key] = {
-            "text": semantic_text[:6000],
+            "text": semantic_text.strip()[:6000],
             "referenced_page_ids": referenced,
         }
     return result

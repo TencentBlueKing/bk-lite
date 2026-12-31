@@ -1,7 +1,6 @@
 # 节点管理 Agent 状态筛选产品决策记忆
 
 - 最近更新：2026-09-28
-- 当前规格：`specs/changes/node-mgmt-agent-status-filter/spec.md`
 
 ## 产品定位
 
@@ -39,9 +38,8 @@
 
 ## 已替代决策
 
-- 用户最初同时提出导出 Agent 列表。2026-09-28 上午确认本轮只做状态筛选与跨页勾选，导出后置、导入不做。同日下午导出改为独立变更，见 `specs/changes/node-mgmt-agent-export/spec.md`。
+- 用户最初同时提出导出 Agent 列表。2026-09-28 上午确认本轮只做状态筛选与跨页勾选，导出后置、导入不做。同日下午导出改为独立变更，见 [历史记录 node-mgmt-agent-export](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/node-mgmt-agent-export/spec.md)。
 
 ## 决策来源
 
 - 2026-09-28 需求设计确认：筛选优先、方案 1 组合筛选、命中语义 C、AND 组合、跨页勾选、改筛选清空已选。
-- `specs/changes/node-mgmt-agent-status-filter/spec.md`

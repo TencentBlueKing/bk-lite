@@ -218,10 +218,8 @@ def test_test_write_validates_input_rule_and_model(monkeypatch):
     assert body["message"] == "配置的模型不存在"
 
     llm = LLMModel.objects.create(name="mem-llm", model="gpt", team=[1])
-    monkeypatch.setattr(
-        "apps.opspilot.viewsets.memory_view.LLMClientFactory.create_client",
-        lambda *a, **k: SimpleNamespace(invoke=lambda messages: SimpleNamespace(content="规范化结果")),
-    )
+    create_client = Mock(return_value=SimpleNamespace(invoke=lambda messages: SimpleNamespace(content="规范化结果")))
+    monkeypatch.setattr("apps.opspilot.viewsets.memory_view.LLMClientFactory.create_client", create_client)
     ok = _call(
         view,
         factory.post("/", {"input": "原文", "write_rule": "整理成要点", "model_id": llm.id}, format="json"),
@@ -229,7 +227,14 @@ def test_test_write_validates_input_rule_and_model(monkeypatch):
     )
     body = _body(ok)
     assert ok.status_code == 200
+    assert create_client.call_args.args[0].temperature is None
     assert body == {"result": True, "data": {"result": "规范化结果"}}
+
+    create_client.return_value.invoke = lambda messages: SimpleNamespace(content="半截正文", response_metadata={"finish_reason": "length"})
+    truncated = _call(view, factory.post("/", {"input": "原文", "write_rule": "整理", "model_id": llm.id}, format="json"), user)
+    assert truncated.status_code == 500
+    assert _body(truncated)["result"] is False
+    assert "半截正文" not in _body(truncated)["message"]
 
     monkeypatch.setattr(
         "apps.opspilot.viewsets.memory_view.LLMClientFactory.create_client",

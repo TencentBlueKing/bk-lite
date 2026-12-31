@@ -56,8 +56,6 @@ def _body(response):
 
 
 def _bypass_permission(monkeypatch):
-    # 让 get_queryset_by_permission 与 AuthSerializer 退化为不裁剪（base_queryset）
-    monkeypatch.setattr("apps.cmdb.views.collect.get_permission_rules", lambda *a, **k: {})
     monkeypatch.setattr("apps.core.utils.serializers.get_permission_rules", lambda *a, **k: {})
     monkeypatch.setattr("apps.core.utils.permission_utils.get_permission_rules", lambda *a, **k: {})
     monkeypatch.setattr(

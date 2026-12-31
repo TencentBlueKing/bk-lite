@@ -10,13 +10,14 @@ from django.test import override_settings
 from django.utils import timezone
 
 from apps.core.openapi.opspilot_builtin_scope import OPSPILOT_BUILTIN_SYSTEM_ID, OPSPILOT_BUILTIN_TOKEN_NAME, opspilot_builtin_scope
-from apps.opspilot.services.builtin_openapi_token import derive_builtin_secret
+from apps.opspilot.services.builtin_openapi_token import derive_builtin_secret, sync_builtin_openapi_token
 from apps.system_mgmt.models import SystemAPIToken
 
 _CREATED_LOG = "event=opspilot_builtin_token_created system_id=%s token_id=%s"
 _UPDATED_LOG = "event=opspilot_builtin_token_updated system_id=%s token_id=%s"
 _SECRET_KEY = "cursor-cloud-dev"
 _OTHER_SECRET_KEY = "cursor-cloud-dev-rotated"
+_TRACES = {"GET apm/traces", "GET apm/traces/detail"}
 
 
 def _derived(secret_key=_SECRET_KEY):
@@ -49,6 +50,9 @@ def test_command_creates_hash_and_scope_without_printing_secret(caplog):
     assert row.secret_hash == _hash(secret)
     assert secret not in row.secret_hash
     assert row.scope == opspilot_builtin_scope()
+    assert {key for key in row.scope["endpoints"] if " apm/" in key} == _TRACES
+    assert "GET monitor/metrics/trend" not in row.scope["endpoints"]
+    assert "GET monitor/metrics/history" in row.scope["endpoints"]
     assert row.enabled is True
     assert row.expires_at is None
     assert row.created_by == "system"
@@ -62,7 +66,7 @@ def test_command_creates_hash_and_scope_without_printing_secret(caplog):
 
 @pytest.mark.django_db
 @override_settings(SECRET_KEY=_SECRET_KEY)
-def test_repeat_updates_scope_and_keeps_enabled_and_creator(caplog):
+def test_repeat_rotates_secret_and_keeps_custom_scope_enabled_and_creator(caplog):
     secret = _derived()
     row = SystemAPIToken.objects.create(
         system_id=OPSPILOT_BUILTIN_SYSTEM_ID,
@@ -82,9 +86,7 @@ def test_repeat_updates_scope_and_keeps_enabled_and_creator(caplog):
     assert output == "updated\n"
     assert secret not in output
     assert row.secret_hash == _hash(secret)
-    assert row.scope == opspilot_builtin_scope()
-    assert "GET monitor/metrics/trend" not in row.scope["endpoints"]
-    assert "GET monitor/metrics/history" in row.scope["endpoints"]
+    assert row.scope == {"mode": "allowlist", "endpoints": ["GET cmdb/instances", "GET monitor/metrics/trend"]}
     assert row.enabled is False
     assert row.expires_at is not None
     assert row.created_by == "admin"
@@ -93,6 +95,27 @@ def test_repeat_updates_scope_and_keeps_enabled_and_creator(caplog):
     updated = [record for record in caplog.records if record.msg == _UPDATED_LOG]
     assert len(updated) == 1
     assert secret not in caplog.text
+    sync_builtin_openapi_token(upgrade_trace_scope=True)
+    assert SystemAPIToken.objects.get(pk=row.pk).scope == row.scope
+
+
+@pytest.mark.django_db
+@override_settings(SECRET_KEY=_SECRET_KEY)
+def test_trace_upgrade_requires_explicit_opt_in_and_exact_previous_default():
+    _run()
+    row = SystemAPIToken.objects.get()
+    current = row.scope
+    previous = {"mode": "allowlist", "endpoints": [key for key in current["endpoints"] if key not in _TRACES]}
+    assert previous != current
+    row.scope = previous
+    row.save(update_fields=["scope"])
+    _run()
+    row.refresh_from_db()
+    assert row.scope == previous
+    for _ in range(2):
+        sync_builtin_openapi_token(upgrade_trace_scope=True)
+        row.refresh_from_db()
+        assert row.scope == current
 
 
 @pytest.mark.django_db

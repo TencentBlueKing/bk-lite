@@ -12,7 +12,10 @@ import {
   type SceneWidgetType,
 } from '@/app/ops-analysis/types/sceneWidget';
 import { isSceneWidgetType } from '@/app/ops-analysis/types/sceneWidgetCapability';
-import { resolveApplication3DWallConfig } from '@/app/ops-analysis/utils/application3DWallConfig';
+import {
+  createApplication3DWallConfig,
+  resolveApplication3DWallConfig,
+} from '@/app/ops-analysis/utils/application3DWallConfig';
 import { hydrateRoom3DConfig } from '@/app/ops-analysis/utils/room3DConfig';
 import { parseComposedLineBarConfig } from '@/app/ops-analysis/composedLineBar/config';
 import type { OpsAnalysisWidgetSurface } from '@/app/ops-analysis/utils/chartTypeSurface';
@@ -26,7 +29,11 @@ import { matchFilterDefinitionForParam } from '@/app/ops-analysis/utils/scanUnif
 import {
   getBindableFilterParams,
   getFilterDefinitionId,
+  restoreMetricQueryTimeBindings,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
+import {
+  migrateLegacyMetricQueryTimeParams,
+} from '@/app/ops-analysis/utils/dataSourceFormParams';
 import { readWidgetInteraction } from '@/app/ops-analysis/utils/interactionLink';
 import {
   defaultDisplayFields,
@@ -329,7 +336,9 @@ export function buildSceneWidgetSelectorResetValues(
       depth: APPLICATION_TOPOLOGY_DEFAULT_DEPTH,
     },
     room3D: hydrateRoom3DConfig({}),
-    application3DWall: resolveApplication3DWallConfig(undefined),
+    application3DWall: sceneWidgetType === 'application3D'
+      ? createApplication3DWallConfig()
+      : resolveApplication3DWallConfig(undefined),
     params: {},
     dataSourceParams: [] as WidgetConfigFormValues['dataSourceParams'],
     tableConfig: undefined,
@@ -421,15 +430,31 @@ export function applyOpenedValueConfigToFormValues(
   formValues: WidgetConfigFormValues,
   valueConfig: ValueConfig | undefined,
   targetDataSource: DatasourceItem | undefined,
+  dataSources: Array<Pick<DatasourceItem, 'id' | 'params'>> = [],
 ): WidgetConfigFormValues {
   const composed = parseComposedLineBarConfig(valueConfig);
   if (composed) {
     formValues.sources = composed.sources.map((source) => {
+      const catalog = dataSources.find((item) => String(item.id) === String(source.dataSource))?.params
+        ?? (String(targetDataSource?.id) === String(source.dataSource) ? targetDataSource?.params : undefined);
+      const saved = source.dataSourceParams || [];
+      const migrated = migrateLegacyMetricQueryTimeParams(saved, catalog);
       const params: Record<string, unknown> = {};
-      (source.dataSourceParams || []).forEach((param) => {
+      migrated.forEach((param) => {
         if (param?.name) params[param.name] = param.value;
       });
-      return { ...source, params };
+      const filterBindings = restoreMetricQueryTimeBindings(
+        saved,
+        catalog,
+        [],
+        source.filterBindings,
+      );
+      return {
+        ...source,
+        dataSourceParams: migrated,
+        params,
+        ...(filterBindings ? { filterBindings } : {}),
+      };
     });
   }
   formValues.selectedFields = valueConfig?.selectedFields || [];

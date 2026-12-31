@@ -17,10 +17,12 @@ export interface DataConnectionItem {
   endpoint_summary?: string;
   created_at?: string;
   updated_at?: string;
+  permissions?: string[];
 }
 
 export interface DataConnectionOperateModalProps {
   open: boolean;
+  mode: 'add' | 'edit' | 'view';
   currentRow?: DataConnectionItem | null;
   onClose: () => void;
   onSuccess?: () => void;

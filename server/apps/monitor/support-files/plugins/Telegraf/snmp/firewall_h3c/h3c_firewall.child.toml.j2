@@ -117,6 +117,8 @@
 # ---- 风扇状态归一：enabled(3)→1(正常)，notSupported(1) 视为无传感器/不适用→1(正常)，其余→2(异常)。----
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -126,6 +128,8 @@
 # ---- 电源状态归一：同 OperStatus。----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

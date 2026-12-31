@@ -40,24 +40,27 @@ describe('options query param refs', () => {
     });
   });
 
-  it('keeps a chain of three parameters and rejects the fourth', () => {
-    expect(MAX_OPTIONS_QUERY_CHAIN_NODES).toBe(3);
+  it('keeps a chain of four parameters and rejects the fifth', () => {
+    expect(MAX_OPTIONS_QUERY_CHAIN_NODES).toBe(4);
     expect(validateOptionsQueryParams([
       { name: 'device', queryParams: { room_id: { ref: 'room' } } },
       { name: 'rack', queryParams: { device_id: { ref: 'device' } } },
+      { name: 'port', queryParams: { rack_id: { ref: 'rack' } } },
     ], names)).toBeNull();
     expect(validateOptionsQueryParams([
+      { name: 'site', queryParams: { parent: { ref: 'root' } } },
+      { name: 'room', queryParams: { site_id: { ref: 'site' } } },
       { name: 'device', queryParams: { room_id: { ref: 'room' } } },
       { name: 'rack', queryParams: { device_id: { ref: 'device' } } },
-      { name: 'port', queryParams: { rack_id: { ref: 'rack' }, site: { ref: 'room' } } },
-    ], names)?.code).toBe('depth');
+    ], ['root', 'site', 'room', 'device', 'rack'])?.code).toBe('depth');
     const issues = collectOptionsQueryParamIssues([
+      { name: 'site', queryParams: { parent: { ref: 'root' } } },
+      { name: 'room', queryParams: { site_id: { ref: 'site' } } },
       { name: 'device', queryParams: { room_id: { ref: 'room' } } },
-      { name: 'rack', queryParams: { device_id: { ref: 'device' } } },
-      { name: 'port', queryParams: { rack_id: { ref: 'rack' }, site: { ref: 'room' } } },
-    ], names);
+      { name: 'rack', queryParams: { device_id: { ref: 'device' }, extra: { ref: 'root' } } },
+    ], ['root', 'site', 'room', 'device', 'rack']);
     expect(issues).toEqual([
-      expect.objectContaining({ code: 'depth', name: 'port', param: 'rack_id' }),
+      expect.objectContaining({ code: 'depth', name: 'rack', param: 'device_id' }),
     ]);
     const longer = collectOptionsQueryParamIssues([
       { name: 'site', queryParams: { parent: { ref: 'root' } } },
@@ -66,7 +69,7 @@ describe('options query param refs', () => {
       { name: 'rack', queryParams: { device_id: { ref: 'device' } } },
       { name: 'port', queryParams: { rack_id: { ref: 'rack' } } },
     ], ['root', 'site', 'room', 'device', 'rack', 'port']);
-    expect(longer.map((issue) => issue.param).sort()).toEqual(['device_id', 'rack_id', 'room_id']);
+    expect(longer.map((issue) => issue.param).sort()).toEqual(['device_id', 'rack_id']);
   });
 
   it('reports a cycle, an over-long edge, and a bad type in one pass', () => {
@@ -76,9 +79,11 @@ describe('options query param refs', () => {
       { name: 'device', queryParams: { room_id: { ref: 'room' } } },
       { name: 'rack', queryParams: { device_id: { ref: 'device' } } },
       { name: 'port', queryParams: { rack_id: { ref: 'rack' } } },
+      { name: 'iface', queryParams: { port_id: { ref: 'port' } } },
       { name: 'typed', queryParams: { raw: { ref: 'payload' } } },
     ], [
       ...names,
+      'iface',
       'left',
       'right',
       'typed',
@@ -87,7 +92,7 @@ describe('options query param refs', () => {
     expect(issues.map((issue) => issue.code).sort()).toEqual(['cycle', 'cycle', 'depth', 'type']);
     expect(issues.filter((issue) => issue.code === 'depth').map((issue) => (
       'param' in issue ? issue.param : ''
-    ))).toEqual(['rack_id']);
+    ))).toEqual(['port_id']);
     expect(issues.some((issue) => issue.code === 'type' && 'param' in issue && issue.param === 'raw')).toBe(true);
   });
 

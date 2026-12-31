@@ -277,7 +277,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        collect_type = ["snmp_huawei_ac"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["wlan_radio"]
@@ -290,7 +290,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        collect_type = ["snmp_huawei_ac"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["device_power", "device_fan"]
@@ -303,7 +303,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        collect_type = ["snmp_huawei_ac"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["optical"]
@@ -317,7 +317,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        collect_type = ["snmp_huawei_ac"]
+        instance_id = ["{{ instance_id }}"]
 
 # Copy the associated-STA sample onto sta_cur_num. Missing source does not become 0.
 [[processors.starlark]]
@@ -330,12 +330,12 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        collect_type = ["snmp_huawei_ac"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.enum]]
     namepass = ["device_fan"]
     [processors.enum.tagpass]
-        collect_type = ["snmp_huawei_ac"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

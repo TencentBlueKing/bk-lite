@@ -4,7 +4,7 @@ from django.db import models
 
 from apps.core.models.maintainer_info import MaintainerInfo
 from apps.core.models.time_info import TimeInfo
-from apps.patch_mgmt.constants import ComplianceStatus, OSType, RequirementAssessmentStatus
+from apps.patch_mgmt.constants import ComplianceStatus, OSType, PatchInstallDecision, RequirementAssessmentStatus
 
 
 class PatchBaseline(TimeInfo, MaintainerInfo):
@@ -148,3 +148,45 @@ class HostComplianceSnapshot(TimeInfo):
 
     def __str__(self):
         return f"{self.binding_id} -> {self.requirement_id}: {self.status}"
+
+
+class HostPatchDecision(TimeInfo, MaintainerInfo):
+    """主机对无法识别补丁的安装确认。
+
+    评估快照会在下次评估时整批替换。确认单独保存，并绑定当时的补丁、KB 和安装包。
+    """
+
+    binding = models.ForeignKey(
+        HostBaselineBinding,
+        on_delete=models.CASCADE,
+        related_name="patch_decisions",
+        verbose_name="主机基线绑定",
+    )
+    requirement = models.ForeignKey(
+        BaselineRequirement,
+        on_delete=models.CASCADE,
+        related_name="patch_decisions",
+        verbose_name="基线要求",
+    )
+    patch = models.ForeignKey(
+        "patch_mgmt.Patch",
+        on_delete=models.CASCADE,
+        related_name="host_decisions",
+        verbose_name="确认时的补丁",
+    )
+    kb_number = models.CharField(max_length=32, verbose_name="确认时的 KB")
+    package_sha256 = models.CharField(max_length=64, blank=True, default="", verbose_name="确认时的安装包哈希")
+    decision = models.CharField(
+        max_length=16,
+        choices=PatchInstallDecision.CHOICES,
+        verbose_name="确认结果",
+    )
+
+    class Meta:
+        db_table = "patch_host_patch_decision"
+        verbose_name = "主机补丁确认"
+        verbose_name_plural = verbose_name
+        unique_together = (("binding", "requirement"),)
+
+    def __str__(self):
+        return f"{self.binding_id} -> {self.requirement_id}: {self.decision}"

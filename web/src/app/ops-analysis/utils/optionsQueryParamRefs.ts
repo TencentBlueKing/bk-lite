@@ -5,8 +5,8 @@ import type {
 } from '@/app/ops-analysis/types/dataSource';
 import { isBindableDataSourceParamType } from '@/app/ops-analysis/utils/dataSourceParamContract';
 
-/** 依赖链最多 3 个参数（A→B→C）。A→B→C→D 拒绝。 */
-export const MAX_OPTIONS_QUERY_CHAIN_NODES = 3;
+/** 依赖链最多 4 个参数（A→B→C→D）。A→B→C→D→E 拒绝。 */
+export const MAX_OPTIONS_QUERY_CHAIN_NODES = 4;
 
 const WHOLE_TOKEN = /^\$([A-Za-z_][\w-]*)(?::(string|number|boolean|date|timeRange|dateRange))?\$/;
 
@@ -425,7 +425,7 @@ const longestDependencyPath = (
 };
 
 /**
- * 一次扫完全部引用问题。超长链只标出超出 3 级的那条边，不把仍合法的前缀算进去。
+ * 一次扫完全部引用问题。超长链只标出超出 4 级的那条边，不把仍合法的前缀算进去。
  * 环上的边单独标出，不顺着环继续算级数。
  */
 export const collectOptionsQueryParamIssues = (

@@ -3635,6 +3635,7 @@ screens:
           url: /cmdb/assetData/detail/baseInfo?model_id=$__data.fields.object.model_id$&inst_uuid=$__data.fields.object.id$&inst_name=$__data.fields.object.name$
           openMode: newTab
         application3DWall:
+          pageSize: 25
           autoPageEnabled: true
         appearance:
           frame: bare

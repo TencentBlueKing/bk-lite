@@ -194,6 +194,35 @@ def test_approval_result_controls_following_turn(client, monkeypatch, decision, 
     assert bool(runs.claim_run(second["id"])) is not paused
 
 
+@pytest.mark.parametrize("status", ["failed", "rejected", "completed"])
+def test_saved_tool_failure_pauses_queue_only_if_run_did_not_recover(client, monkeypatch, status):
+    from apps.opspilot.harness import delivery
+    from apps.opspilot.harness.types import RunEvent, RunRequest, State
+
+    async def events(request):
+        yield RunEvent("start", {"id": "current"})
+        yield RunEvent("tool_start", {"id": "lookup", "name": "lookup", "args": {}})
+        yield RunEvent("tool_end", {"id": "lookup", "name": "lookup", "content": "查询失败", "is_error": True})
+        yield RunEvent("done", {"text": "依据已有回执答复" if status == "completed" else "未完成操作", "state": State(status)})
+
+    async def stream(run):
+        async for chunk in delivery.agui_stream(RunRequest(user_message="查询")):
+            yield chunk
+        yield 'data: {"type":"CUSTOM","name":"assistant_message_saved","value":{"message_id":13}}\n\n'
+
+    monkeypatch.setattr(delivery, "run", events)
+    monkeypatch.setattr(tasks, "execute_run", stream)
+    first = client("submit", entry="platform", client_id="first", payload={"message": "查询"})["runs"][0]
+    second = client("submit", entry="platform", client_id="next", payload={"message": "继续"})["runs"][1]
+    tasks.execute_conversation_run.run(first["id"])
+    state = client(entry="platform")
+    recovered = status == "completed"
+    assert state["runs"][0]["status"] == ("completed" if recovered else "failed")
+    assert state["runs"][0]["assistant_message_id"] == 13
+    assert state["paused"] is not recovered
+    assert bool(runs.claim_run(second["id"])) is recovered
+
+
 def test_lease_recovery_fences_stale_events_and_preserves_instructions(client):
     first = client("submit", **message())["runs"][0]
     run = runs.claim_run(first["id"])

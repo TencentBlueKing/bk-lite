@@ -541,6 +541,13 @@ def test_all_log_gateway_contracts_publish_descriptions_and_examples():
             Draft7Validator(schema).validate(schema["examples"][0])
 
 
+def test_log_search_catalog_explains_order_and_per_event_truncation():
+    from apps.core.openapi.registry import default_registry
+
+    summary = default_registry.find("log", SEARCH_URL.removeprefix("/openapi/v1/log/"), "GET").summary
+    assert "时间降序" in summary and "truncated" in summary
+
+
 def test_log_cursor_expires_and_never_promises_a_page_over_budget(tenants, monkeypatch):
     from apps.log import openapi_service
 
@@ -562,3 +569,47 @@ def test_log_cursor_expires_and_never_promises_a_page_over_budget(tenants, monke
     monkeypatch.setattr(openapi_service, "MAX_SEARCH_ROWS", 1)
     response = client.get(SEARCH_URL, params, **auth)
     assert response.status_code == 400 and "缩短" in response.json()["message"]
+
+
+def test_distinct_counts_span_pages_of_authorized_records_only(tenants, monkeypatch):
+    from apps.log.openapi_service import VictoriaLogsConstants
+
+    group = _group("warehouse", tenants.a.team.id)
+    params = {"log_group_id": group.id, "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:30:00Z", "distinct_by": "sku"}
+    rows = [{"sku": "ax"}, {"sku": "by"}, {"sku": "ax"}, {}, {"sku": "cz"}, {"sku": None}]
+    offsets = []
+
+    def read(query, start, end, limit, log_groups, resolved_groups, *, page_offset):
+        offsets.append(page_offset)
+        assert log_groups == [group.id]
+        return rows[page_offset : page_offset + limit]
+
+    monkeypatch.setattr(VictoriaLogsConstants, "QUERY_LIMIT_MAX", 3)
+    monkeypatch.setattr(SearchService, "search_logs", staticmethod(read))
+    client = APIClient()
+    denied = client.get(SEARCH_URL, params, **_auth(tenants.b.token))
+    assert not denied.json()["result"] and not offsets
+    data = client.get(SEARCH_URL, params, **_auth(tenants.a.token)).json()["data"]
+    assert data["aggregation"] == {"field": "sku", "rows": 6, "unique": 3, "missing": 2, "complete": True}
+    assert offsets == [0, 2, 4] and data["items"] == []
+    assert "ax" not in str(data)
+
+    monkeypatch.setattr("apps.log.openapi_service.MAX_SEARCH_ROWS", 3)
+    partial = client.get(SEARCH_URL, params, **_auth(tenants.a.token)).json()["data"]
+    assert partial["aggregation"] == {"field": "sku", "rows": 3, "unique": 2, "missing": 0, "complete": False}
+
+
+def test_window_aggregation_does_not_mix_changed_pages(tenants, monkeypatch):
+    from apps.log.openapi_service import VictoriaLogsConstants
+
+    group = _group("bins", tenants.a.team.id)
+    params = {"log_group_id": group.id, "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:30:00Z", "distinct_by": "aisle"}
+    client = APIClient()
+    auth = _auth(tenants.a.token)
+    monkeypatch.setattr(VictoriaLogsConstants, "QUERY_LIMIT_MAX", 2)
+    monkeypatch.setattr(SearchService, "search_logs", staticmethod(lambda *args, **kwargs: [{"aisle": "east"}, {"aisle": "west"}]))
+    assert client.get(SEARCH_URL, params, **auth).status_code == 400
+    assert client.get(SEARCH_URL, {**params, "cursor": "old"}, **auth).status_code == 400
+    monkeypatch.setattr(SearchService, "search_logs", staticmethod(lambda *args, **kwargs: []))
+    data = client.get(SEARCH_URL, params, **auth).json()["data"]
+    assert data["aggregation"] == {"field": "aisle", "rows": 0, "unique": 0, "missing": 0, "complete": True}

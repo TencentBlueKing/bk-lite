@@ -9,6 +9,10 @@ Verifies that:
 """
 
 
+import logging
+import types
+
+
 class TestChatServiceErrorPropagation:
     """Tests for ChatService.invoke_chat error handling."""
 
@@ -133,100 +137,41 @@ class TestAgentNodeErrorPropagation:
 
 
 class TestIntentClassifierErrorPropagation:
-    """Tests for IntentClassifierNode error handling."""
+    def _execute(self, mocker, response):
+        from apps.opspilot.utils.chat_flow_utils.nodes.intent import intent_classifier as module
 
-    def test_intent_classifier_returns_error_when_invoke_chat_fails(self, mocker):
-        """Verify IntentClassifier returns error when invoke_chat fails."""
-        from apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier import IntentClassifierNode
+        request = module.BasicLLMRequest(extra_config={"_isolated_finish_reason": "stop"})
+        mocker.patch.object(module, "_intent_request", return_value=request)
+        mocker.patch.object(module.LLMClientFactory, "invoke_isolated", side_effect=[response])
+        variables = {"flow_input": {"execution_id": "exec-1"}}
+        node = module.IntentClassifierNode(types.SimpleNamespace(get_variable=variables.get, set_variable=variables.__setitem__))
+        config = {"llmModel": 1, "outputParams": "intent_output", "intents": [{"name": "a"}, {"name": "b"}]}
+        records = []
+        mocker.patch.object(module.logger, "handle", side_effect=records.append)
+        result = node.execute("test_node", {"data": {"config": config}}, {"last_message": "test input"})
+        assert result["success"] is False and result["intent_result"] == "error"
+        assert result["intent_output"] == "" and result["previous_output"] == "test input"
+        (record,) = records
+        assert record.args[:2] == ("test_node", "exec-1")
+        assert "node_id=%s execution_id=%s" in record.msg
+        assert "node_id=test_node execution_id=exec-1" in record.getMessage()
+        assert "SENSITIVE_SENTINEL" not in str((result, record.args, logging.Formatter().format(record)))
+        return result, record
 
-        # Mock invoke_chat to return failure
-        mocker.patch(
-            "apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier.ChatService.invoke_chat",
-            return_value=(
-                {
-                    "message": "Agent execution failed: Test error",
-                    "success": False,
-                    "error": "Test error",
-                    "error_type": "RuntimeError",
-                },
-                {},
-                {},
-            ),
-        )
-
-        # Create IntentClassifierNode with mocked variable_manager
-        mock_vm = mocker.MagicMock()
-        mock_vm.get_variable.return_value = {}
-        intent_node = IntentClassifierNode(mock_vm)
-
-        # Mock _build_llm_params
-        mocker.patch.object(intent_node, "_build_llm_params", return_value={})
-
-        # Execute
-        result = intent_node.execute(
-            "test_node",
-            {
-                "data": {
-                    "config": {
-                        "inputParams": "last_message",
-                        "outputParams": "intent_output",
-                        "intents": [{"name": "intent_a"}, {"name": "intent_b"}],
-                    }
-                }
-            },
-            {"last_message": "test input"},
-        )
-
-        # Verify error propagation
-        assert result.get("success") is False
-        assert result.get("intent_result") == "error"
-        assert result.get("error") == "Test error"
+    def test_intent_classifier_returns_error_when_model_fails(self, mocker):
+        exc = TimeoutError("SENSITIVE_SENTINEL")
+        result, record = self._execute(mocker, exc)
+        assert result["error_type"] == "TimeoutError"
+        assert record.levelno == logging.ERROR and record.exc_info[2] is exc.__traceback__
+        assert str(exc) == "SENSITIVE_SENTINEL"
+        assert "failed_stage=classify error_type=TimeoutError" in record.getMessage()
 
     def test_intent_classifier_returns_error_when_intent_not_in_list(self, mocker):
-        """Verify IntentClassifier returns error when intent not in configured list."""
-        from apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier import IntentClassifierNode
-
-        # Mock invoke_chat to return unknown intent
-        mocker.patch(
-            "apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier.ChatService.invoke_chat",
-            return_value=(
-                {
-                    "message": "unknown_intent",
-                    "success": True,
-                },
-                {},
-                {},
-            ),
-        )
-
-        # Create IntentClassifierNode with mocked variable_manager
-        mock_vm = mocker.MagicMock()
-        mock_vm.get_variable.return_value = {}
-        intent_node = IntentClassifierNode(mock_vm)
-
-        # Mock _build_llm_params
-        mocker.patch.object(intent_node, "_build_llm_params", return_value={})
-
-        # Execute
-        result = intent_node.execute(
-            "test_node",
-            {
-                "data": {
-                    "config": {
-                        "inputParams": "last_message",
-                        "outputParams": "intent_output",
-                        "intents": [{"name": "intent_a"}, {"name": "intent_b"}],
-                    }
-                }
-            },
-            {"last_message": "test input"},
-        )
-
-        # Verify error - should NOT silently fallback to first intent
-        assert result.get("success") is False
-        assert result.get("intent_result") == "error"
-        assert "unknown_intent" in result.get("error", "")
-        assert "不在配置列表中" in result.get("error", "")
+        result, record = self._execute(mocker, '{"intent":"SENSITIVE_SENTINEL"}')
+        assert result["error_type"] == "IntentNotFoundError"
+        assert "不在配置列表中" in result["error"]
+        assert record.levelno == logging.WARNING and record.exc_info is None
+        assert "failed_stage=decode error_type=IntentNotFoundError finish=stop chars=" in record.getMessage()
 
 
 class TestOpenAICompatibleAPIErrorPropagation:

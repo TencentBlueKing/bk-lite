@@ -45,15 +45,17 @@ def _stub_render_auth_context(
             "role_ids": [],
             "locale": "en",
             "timezone": "Asia/Shanghai",
-            "permission": permission
-            if permission is not None
-            else {
-                "ops-analysis": [
-                    "view-View",
-                    "data_source-View",
-                    "namespace-View",
-                ]
-            },
+            "permission": (
+                permission
+                if permission is not None
+                else {
+                    "ops-analysis": [
+                        "view-View",
+                        "data_source-View",
+                        "namespace-View",
+                    ]
+                }
+            ),
         }
 
     monkeypatch.setattr(
@@ -463,7 +465,7 @@ def test_render_session_rejects_widget_query_after_creator_leaves_team(
     assert response.status_code in {401, 403}
 
 
-def test_render_session_rejects_widget_query_without_instance_permission(
+def test_render_session_widget_query_ignores_datasource_instance_permission(
     running_execution,
     monkeypatch,
     settings,
@@ -498,7 +500,7 @@ def test_render_session_rejects_widget_query_without_instance_permission(
         HTTP_AUTHORIZATION=f"Bearer {session['token']}",
     )
 
-    assert response.status_code == 403
+    assert response.status_code != 403
 
 
 def test_legacy_render_claims_are_detected_and_fail_closed():

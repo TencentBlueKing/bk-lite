@@ -13,7 +13,7 @@ import json
 import ssl
 import time
 from typing import Any
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urljoin, urlparse, urlsplit
 
 import httpx
 from core.logger import logger, safe_log_value
@@ -48,6 +48,7 @@ _PEER_CLOSED_WITHOUT_RESPONSE_MARKERS = (
     "server disconnected without sending a response",
     "peer closed connection without sending complete message body",
 )
+_SLASH_REDIRECT_STATUSES = {301, 302, 307, 308}
 
 
 def _peer_closed_without_response(exc: BaseException) -> bool:
@@ -306,7 +307,7 @@ class RedfishCollector(BaseCollector):
     ) -> dict[str, Any] | None:
         url = self._resource_url(resource_link, allowed_parts=allowed_parts)
         try:
-            return await self._read_streamed_json(client, url, optional=optional)
+            return await self._read_streamed_json(client, url, optional=optional, allowed_parts=allowed_parts)
         except httpx.RemoteProtocolError as exc:
             if not _peer_closed_without_response(exc):
                 raise
@@ -316,7 +317,30 @@ class RedfishCollector(BaseCollector):
                 safe_log_value(self.host),
             )
             self._prefer_fresh_connection(client)
-            return await self._read_streamed_json(client, url, optional=optional)
+            return await self._read_streamed_json(client, url, optional=optional, allowed_parts=allowed_parts)
+
+    def _slash_redirect_link(self, current_url: str, location: str | None) -> str | None:
+        if not location:
+            return None
+        parsed = urlsplit(urljoin(current_url, location))
+        if parsed.fragment or parsed.username or parsed.password:
+            return None
+        if parsed.scheme or parsed.netloc:
+            if not self._is_same_origin(parsed):
+                return None
+        current = urlsplit(current_url)
+        current_path = current.path or ""
+        target_path = parsed.path or ""
+        if (parsed.query or "") != (current.query or ""):
+            return None
+        if target_path == current_path:
+            return None
+        if target_path.rstrip("/") != current_path.rstrip("/"):
+            return None
+        if abs(len(target_path) - len(current_path)) != 1:
+            return None
+        query = f"?{parsed.query}" if parsed.query else ""
+        return f"{target_path}{query}"
 
     async def _read_streamed_json(
         self,
@@ -324,12 +348,17 @@ class RedfishCollector(BaseCollector):
         url: str,
         *,
         optional: bool = False,
+        allowed_parts: tuple[str, ...] = (),
+        followed_slash_redirect: bool = False,
     ) -> dict[str, Any] | None:
+        redirect_link = None
         async with client.stream("GET", url) as response:
             if response.status_code in {401, 403}:
                 raise RedfishMonitorError("Redfish authentication failed")
             if response.status_code == 404 and optional:
                 return None
+            if response.status_code in _SLASH_REDIRECT_STATUSES and not followed_slash_redirect:
+                redirect_link = self._slash_redirect_link(url, response.headers.get("Location"))
             if response.status_code >= 400:
                 if optional:
                     return None
@@ -339,6 +368,15 @@ class RedfishCollector(BaseCollector):
                 body.extend(chunk)
                 if len(body) > MAX_RESPONSE_BYTES:
                     raise RedfishMonitorError("Redfish response exceeds size limit")
+        if redirect_link:
+            redirected = self._resource_url(redirect_link, allowed_parts=allowed_parts)
+            return await self._read_streamed_json(
+                client,
+                redirected,
+                optional=optional,
+                allowed_parts=allowed_parts,
+                followed_slash_redirect=True,
+            )
         try:
             payload = json.loads(body)
         except (TypeError, ValueError, UnicodeError) as exc:

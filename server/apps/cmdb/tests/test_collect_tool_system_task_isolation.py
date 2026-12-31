@@ -148,7 +148,6 @@ def test_collect_tool_masked_execute_cannot_restore_node_mgmt_system_task_creden
 
 @pytest.mark.django_db
 def test_collect_tool_empty_rules_cannot_cross_team_to_restore_snmp_credential(org_scoped_user, org1_snmp_task, monkeypatch, mocker):
-    monkeypatch.setattr("apps.cmdb.views.collect.get_permission_rules", lambda *args, **kwargs: {})
     mocker.patch(
         "apps.cmdb.views.collect_tool.CollectToolService.resolve_access_point",
         return_value="default_stargazer",
@@ -288,7 +287,7 @@ def test_permission_task_enum_excludes_node_mgmt_system_tasks(system_task):
         name="普通采集",
         task_type=CollectPluginTypes.HOST,
         model_id="host",
-        driver_type="ordinary",
+        driver_type="job",
         cycle_value_type="cycle",
         team=[1],
     )

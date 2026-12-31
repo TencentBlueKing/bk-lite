@@ -134,9 +134,9 @@ class ConnectivityStatus:
 class RebootPolicy:
     """重启策略（对应规格：不重启 / 安装后立即重启 / 指定时间重启）"""
 
-    NO_REBOOT = "no_reboot"    # 不重启
-    IMMEDIATE = "immediate"    # 安装后立即重启
-    SCHEDULED = "scheduled"    # 指定时间重启
+    NO_REBOOT = "no_reboot"  # 不重启
+    IMMEDIATE = "immediate"  # 安装后立即重启
+    SCHEDULED = "scheduled"  # 指定时间重启
 
     CHOICES = (
         (NO_REBOOT, "不重启"),
@@ -185,17 +185,31 @@ class RequirementAssessmentStatus:
     )
 
 
+class PatchInstallDecision:
+    """无法识别的带外补丁，由用户确认是否安装。"""
+
+    INSTALL = "install"
+    SKIP = "skip"
+
+    CHOICES = (
+        (INSTALL, "需要安装"),
+        (SKIP, "不需要安装"),
+    )
+
+
 class RiskCompliance:
     """风险项合规状态"""
 
     MISSING = "missing"
     SATISFIED = "satisfied"
     INVALIDATED = "invalidated"
+    DECLINED = "declined"
 
     CHOICES = (
         (MISSING, "缺失"),
         (SATISFIED, "已满足"),
         (INVALIDATED, "已失效"),
+        (DECLINED, "已确认不安装"),
     )
 
 
@@ -208,6 +222,7 @@ class RemediationStatus:
     PENDING_REBOOT = "pending_reboot"
     FAILED = "failed"
     FIXED = "fixed"
+    DECLINED = "declined"
 
     CHOICES = (
         (UNPLANNED, "待修复"),
@@ -216,6 +231,7 @@ class RemediationStatus:
         (PENDING_REBOOT, "待重启"),
         (FAILED, "修复失败"),
         (FIXED, "已修复"),
+        (DECLINED, "已确认不安装"),
     )
 
 

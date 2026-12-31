@@ -71,7 +71,7 @@ def _session(*, extra=None, tools=None):
     session = ToolSession(request, emit)
     session._loop = asyncio.get_running_loop()
     session.workspace = SimpleNamespace(
-        offload=lambda call_id, content, limit: content if len(str(content)) <= 800 else str(content)[:800],
+        offload=lambda call_id, content, limit, *, query=False: content if len(str(content)) <= 800 else str(content)[:800],
         result_path=lambda *_: None,
         sandbox=SimpleNamespace(_root=None),
     )
@@ -326,6 +326,7 @@ def test_canvas_repairable_failure_ignores_unrelated_argument_changes():
         )
         assert first["stop"] is False
         assert second["stop"] is True
+        assert session.terminal_failed is True
         assert session.terminal == "相同工具调用重复失败，已停止执行。"
 
     asyncio.run(_run())

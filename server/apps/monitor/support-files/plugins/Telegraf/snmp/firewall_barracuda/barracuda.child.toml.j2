@@ -84,7 +84,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["barracuda"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 风扇转速：从 snmp 中取出两路原始值，各输出一条 device_fan（fan 标签 = cpu / system，字段 speed，单位 RPM）；
 # ---- 须为 0~50000 的整数，否则不输出；原始字段不落库。----
@@ -109,4 +109,4 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["barracuda"]
+        instance_id = ["{{ instance_id }}"]

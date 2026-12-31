@@ -43,6 +43,12 @@ class K8sSetupService:
         if len(matches) != 1:
             return
         task = matches[0]
+        from apps.cmdb.utils.base import get_current_team_from_request
+
+        current_team = get_current_team_from_request(request, required=False)
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        if not view.get_has_permission(request.user, task, current_team, include_children=include_children):
+            return
         params = dict(task.params or {})
         if normalized is None:
             params.pop("tolerations", None)

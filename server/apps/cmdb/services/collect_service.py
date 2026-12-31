@@ -775,6 +775,12 @@ class CollectModelService(object):
     @classmethod
     def create(cls, request, view_self, payload=None, *, credential_pool_max_size=CollectCredentialPoolService.MAX_POOL_SIZE):
         source = cls._request_payload(request, payload)
+        from apps.cmdb.services.collect_task_permission import can_create_collect_task
+
+        if not can_create_collect_task(request, source if isinstance(source, dict) else {}):
+            from apps.core.exceptions.base_app_exception import ForbiddenException
+
+            raise ForbiddenException("您没有新建该采集任务的权限！")
         formatted = cls.format_params(source)
         create_data, is_interval = formatted[0], formatted[1]
         enabled = cls.resolve_enabled(source, previous=None)

@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from apps.cmdb.constants.constants import PERMISSION_MODEL
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 from apps.core.openapi.team_context import SecretTeamContext
 from apps.core.utils.permission_utils import get_permission_rules
@@ -28,6 +29,14 @@ class CMDBOpenAPIContext(SecretTeamContext):
     def permission_map(self, model_id: str, permission_type: str):
         if getattr(self.user, "is_superuser", False):
             return {org_id: {"permission_instances_map": {}, "inst_names": []} for org_id in self.org_ids}
+        if permission_type == PERMISSION_MODEL:
+            return CmdbRulesFormatUtil.format_user_context_permissions(
+                self.user,
+                self.team_id,
+                self.include_children,
+                model_id,
+                permission_type,
+            )
         key = f"{permission_type}.{model_id}" if model_id else permission_type
         rules = get_permission_rules(
             user=self.user,

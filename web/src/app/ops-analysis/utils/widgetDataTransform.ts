@@ -7,6 +7,7 @@ import type {
 import type { InputOption, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import { isTransportCanceled } from '@/utils/requestCancellation';
 import { isPromqlRowList, promqlRequestValue } from '@/app/ops-analysis/utils/promqlRows';
+import { catalogOptionDeps, prefersCatalogOptionDeps } from '@/app/ops-analysis/utils/catalogOptionDeps';
 import { supportsComponentSwitch } from '@/app/ops-analysis/utils/componentParamSwitch';
 import { formatOpsRequestTime } from '@/app/ops-analysis/utils/dateTime';
 import { buildTableQueryParams } from '@/app/ops-analysis/utils/tablePagination';
@@ -52,6 +53,10 @@ import {
   type DataVariable,
 } from '@/app/ops-analysis/utils/dataVariable';
 
+import {
+  migrateLegacyMetricQueryTimeParams,
+  isLegacyMetricQueryTimeMigration,
+} from './dataSourceFormParams';
 import { linkedFilter, missingRequiredParams } from './requiredParams';
 
 export type BindableParamType = BindableDataSourceParamType;
@@ -201,6 +206,7 @@ export type DiscoveredFilterParam = Omit<ParamItem, 'value'> & {
   suggestedName?: string;
   sourceHint?: string;
   dataSourceIds?: number[];
+  preferCatalogOptionDeps?: boolean;
 };
 
 const sourceParamKey = (dataSourceId: number, name: string, type: string) =>
@@ -219,6 +225,7 @@ export const discoverFollowedFilterParams = (
     sourceLabel?: string;
     dataSourceId?: number;
     catalogParams?: ParamItem[];
+    preferCatalogOptionDeps?: boolean;
   }>,
   previousDefinitions: Array<Pick<
     UnifiedFilterDefinition,
@@ -251,6 +258,7 @@ export const discoverFollowedFilterParams = (
     confirmed?: boolean;
     sourceLabel?: string;
     dataSourceId?: number;
+    preferCatalogOptionDeps?: boolean;
   }> = [];
   widgets.forEach((widget) => {
     const hasSource = widget.dataSourceId != null && Number.isFinite(widget.dataSourceId);
@@ -265,6 +273,7 @@ export const discoverFollowedFilterParams = (
         confirmed: widget.confirmed,
         sourceLabel: widget.sourceLabel,
         dataSourceId: hasSource ? widget.dataSourceId : undefined,
+        preferCatalogOptionDeps: widget.preferCatalogOptionDeps,
       });
     });
   });
@@ -325,11 +334,14 @@ export const discoverFollowedFilterParams = (
         }
         : sample.value,
       inputConfig: existing
-        ? existing.inputConfig
+        ? (selected.preferCatalogOptionDeps
+          ? catalogOptionDeps(selected.identityConfig, existing.inputConfig)
+          : existing.inputConfig)
         : selected.confirmed || sample.filterInputCustomized ? sample.inputConfig : selected.identityConfig,
       suggestedName: group.suggestedName,
       sourceHint: group.sourceHint,
       dataSourceIds: sourcesByMergeKey.get(group.mergeKey),
+      preferCatalogOptionDeps: selected.preferCatalogOptionDeps,
     });
   });
   return discovered;
@@ -416,6 +428,26 @@ export const buildDefaultFilterBindings = (
     ...autoBindings,
     ...retainedBindings,
   };
+};
+
+/** 旧图从独立 time_range 迁到 time 筛选时，默认关掉联动，保住原来保存的时间。 */
+export const restoreMetricQueryTimeBindings = (
+  saved: ParamItem[] | undefined,
+  catalog: ParamItem[] | undefined,
+  definitions: UnifiedFilterDefinition[],
+  existingBindings?: FilterBindings,
+): FilterBindings | undefined => {
+  const migrated = isLegacyMetricQueryTimeMigration(saved, catalog);
+  const timeFilterId = getFilterDefinitionId('time', 'timeRange');
+  const restored = buildDefaultFilterBindings(
+    migrated ? catalog : (saved?.length ? saved : catalog),
+    definitions,
+    existingBindings,
+  );
+  if (migrated && existingBindings?.[timeFilterId] === undefined) {
+    return { ...(restored || {}), [timeFilterId]: false };
+  }
+  return restored;
 };
 
 /**
@@ -692,7 +724,10 @@ export const widgetSourceParams = (
   const rawParams = Array.isArray(config?.dataSourceParams) && config.dataSourceParams.length > 0
     ? config.dataSourceParams
     : dataSource?.params;
-  return Array.isArray(rawParams) ? rawParams : [];
+  return migrateLegacyMetricQueryTimeParams(
+    Array.isArray(rawParams) ? rawParams : [],
+    dataSource?.params,
+  );
 };
 
 export interface WidgetRequestInput {
@@ -813,7 +848,14 @@ export const buildDataVariableRequestParams = ({
 
 export const dataVariableFilterSources = (
   variables: DataVariable[],
-  dataSources: Array<{ id: number; name?: string; rest_api?: string; params?: ParamItem[] }>,
+  dataSources: Array<{
+    id: number;
+    name?: string;
+    rest_api?: string;
+    params?: ParamItem[];
+    is_build_in?: boolean;
+    build_in_key?: string | null;
+  }>,
 ) => variables.flatMap((variable) => {
   const dataSource = dataSources.find((source) => source.id === variable.dataSourceId);
   if (!dataSource) return [];
@@ -823,6 +865,7 @@ export const dataVariableFilterSources = (
     sourceLabel: dataSource.name || dataSource.rest_api,
     dataSourceId: variable.dataSourceId,
     catalogParams: dataSource.params,
+    preferCatalogOptionDeps: prefersCatalogOptionDeps(dataSource),
   }];
 });
 
@@ -903,7 +946,10 @@ export const processDataSourceParams = ({
     if (name === 'query' && isPromqlRowList(value)) {
       value = promqlRequestValue(value);
     } else if (type === 'string' && !(preserveArrayNames?.has(name) && Array.isArray(value))) {
-      const multiple = isMultipleSelectInputConfig((definition ?? param).inputConfig);
+      const catalogParam = name ? definitionByName.get(name) : undefined;
+      const multiple = isMultipleSelectInputConfig(
+        catalogParam?.inputConfig ?? (definition ?? param).inputConfig,
+      );
       value = coerceRequestValueForMultiple(value, multiple);
     }
 

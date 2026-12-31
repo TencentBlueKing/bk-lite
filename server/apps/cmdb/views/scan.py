@@ -29,7 +29,6 @@ class ScanTaskViewSet(AuthViewSet):
     permission_classes = [IsAuthenticated]
     ordering = ["-updated_at"]
     search_fields = ["name"]
-    permission_key = "task"
 
     def get_queryset(self):
         latest_ids = ScanExecution.objects.order_by().values("task_id").annotate(latest_id=Max("id")).values("latest_id")

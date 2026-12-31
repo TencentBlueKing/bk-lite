@@ -102,7 +102,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["huawei_olt"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 内存：usage 为 -1 或超出 0~100 时丢弃整行；容量字段为 0（取不到）时去掉该字段。----
 [[processors.starlark]]
@@ -119,7 +119,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["huawei_olt"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 温度：0x7FFFFFFF（无效）或超出 -40~150 ℃ 时丢弃。----
 [[processors.starlark]]
@@ -132,7 +132,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["huawei_olt"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 电源输入：normal(1)→1(正常)，fault(2)→2(异常)；invalid(3，非电源板) 与其它值丢弃。----
 [[processors.starlark]]
@@ -145,4 +145,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["huawei_olt"]
+        instance_id = ["{{ instance_id }}"]

@@ -166,11 +166,13 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["netgear"]
+        instance_id = ["{{ instance_id }}"]
 
 # 风扇状态归一：2=operational→1(正常)，1=notpresent 及其余→2(异常)。
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -179,6 +181,8 @@ def apply(metric):
 # 电源状态归一：与风扇同一套枚举，2→1(正常)，其余→2(异常)。
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

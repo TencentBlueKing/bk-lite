@@ -5,7 +5,19 @@ import { PAGE_CONTEXT_TEXT_BUDGET } from '@/components/ai-page-context/types';
 import {
   buildDashboardCanvasTargetsSection,
   buildDashboardEditStateSection,
+  buildDashboardEditStatusSection,
 } from '../dashboardEditContext';
+
+test('dashboard context distinguishes partial application from saving and draft filter values', () => {
+  const lastAction = { type: '应用到编辑画布', partial: true, skipped: 1, toolCallId: 'change' } as const;
+  const status = buildDashboardEditStatusSection(7, true, lastAction, ['查询周期 · 近 6 小时']);
+  assert.deepEqual(JSON.parse(status.content), {
+    dashboardId: 7,
+    hasUnsavedChanges: true,
+    lastAction,
+    appliedTimeFilters: ['查询周期 · 近 6 小时'],
+  });
+});
 
 test('edit state section serializes the complete structured dashboard snapshot', () => {
   const section = buildDashboardEditStateSection({

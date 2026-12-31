@@ -126,3 +126,9 @@ def log_source_changed(request, action_type: str, source_name: str):
 def log_windows_version_changed(request, action_type: str, version_name: str):
     """Windows 版本映射配置变更（action_type: create / update / delete）。"""
     log_operation(request, action_type, _APP, f"Windows版本配置变更: {version_name}")
+
+
+def log_patch_decision(request, host_name: str, catalog_url: str, decision: str):
+    """记录无法识别补丁的安装确认。"""
+    action = "需要安装" if decision == "install" else "不需要安装"
+    log_operation(request, "execute", _APP, f"确认补丁安装: {host_name} {action} {catalog_url}")

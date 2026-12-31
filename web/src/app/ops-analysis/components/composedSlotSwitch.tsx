@@ -21,6 +21,7 @@ import {
   readSavedSwitchValue,
   readSourceSwitchParam,
 } from '@/app/ops-analysis/utils/componentParamSwitch';
+import { prefersCatalogOptionDeps } from '@/app/ops-analysis/utils/componentFilterOptions';
 import { isMultipleSelectInputConfig } from '@/app/ops-analysis/utils/stringParamMultipleMigrate';
 
 export interface ComposedSlotSwitchReport {
@@ -60,12 +61,16 @@ const ComposedSlotSwitch: React.FC<{
   onReport,
 }) => {
   const componentParams = useMemo(
-    () => mergeSavedDataSourceParams(dataSource?.params, source.dataSourceParams),
-    [dataSource?.params, source.dataSourceParams],
+    () => mergeSavedDataSourceParams(dataSource?.params, source.dataSourceParams, {
+      preferCatalogOptionDeps: prefersCatalogOptionDeps(dataSource),
+    }),
+    [dataSource, source.dataSourceParams],
   );
   const param = useMemo(
-    () => readSourceSwitchParam(source.chartType, dataSource?.params, source.dataSourceParams),
-    [dataSource?.params, source.chartType, source.dataSourceParams],
+    () => readSourceSwitchParam(source.chartType, dataSource?.params, source.dataSourceParams, {
+      preferCatalogOptionDeps: prefersCatalogOptionDeps(dataSource),
+    }),
+    [dataSource, source.chartType, source.dataSourceParams],
   );
   const multiple = isMultipleSelectInputConfig(param?.inputConfig);
   const saved = useMemo(() => readSavedSwitchValue(param?.value, multiple), [multiple, param]);

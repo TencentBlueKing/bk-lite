@@ -95,7 +95,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["ciena"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 风扇状态归一：ok(1)/uninstalled(4 空槽)→1(正常)保留行，rpm-warning(3)→2(异常)，unknown(99)→3(未知)；pending(2，统计未就绪)与其它值丢弃。----
 [[processors.starlark]]
@@ -114,4 +114,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["ciena"]
+        instance_id = ["{{ instance_id }}"]

@@ -20,6 +20,7 @@ from apps.patch_mgmt.models import (
     GovernanceTaskHost,
     HostBaselineBinding,
     HostComplianceSnapshot,
+    HostPatchDecision,
     Patch,
     PatchBaseline,
     PatchTarget,
@@ -247,6 +248,7 @@ class PatchBaselineViewSet(GlobalSharedResourceMixin, AuthViewSet):
                 )
                 if not created:
                     HostComplianceSnapshot.objects.filter(binding=binding).delete()
+                    HostPatchDecision.objects.filter(binding=binding).delete()
         return Response({"bound": len(target_ids), "changed": True})
 
     @staticmethod
@@ -313,6 +315,96 @@ class PatchBaselineViewSet(GlobalSharedResourceMixin, AuthViewSet):
                 self.get_object(),
                 query_serializer.validated_data,
             )
+        )
+
+    @action(detail=True, methods=["post"])
+    @HasPermission("patch_risk-Add")
+    def confirm_patch_decision(self, request, pk=None):
+        """确认无法识别的带外补丁是否安装。"""
+        from apps.patch_mgmt.exceptions import PatchBusinessError
+        from apps.patch_mgmt.services.requirement_decision import confirm_patch_decision
+
+        decision = str(request.data.get("decision") or "").strip()
+        baseline = self.get_object()
+        raw_items = request.data.get("items")
+        if raw_items is None:
+            raw_items = [
+                {
+                    "binding_id": request.data.get("binding_id"),
+                    "requirement_id": request.data.get("requirement_id"),
+                }
+            ]
+        if not isinstance(raw_items, list) or not raw_items:
+            return drf_coded_detail(
+                "invalid_patch_decision",
+                patch_message(request, "error.invalid_patch_decision", "Choose a host requirement to confirm"),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        parsed_items = []
+        try:
+            for item in raw_items:
+                parsed_items.append((int(item.get("binding_id")), int(item.get("requirement_id"))))
+        except (AttributeError, TypeError, ValueError):
+            return drf_coded_detail(
+                "invalid_patch_decision",
+                patch_message(request, "error.invalid_patch_decision", "Choose a host requirement to confirm"),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        bindings = {
+            binding.id: binding
+            for binding in HostBaselineBinding.objects.select_related("target").filter(
+                id__in=[binding_id for binding_id, _requirement_id in parsed_items],
+                baseline=baseline,
+            )
+        }
+        missing_bindings = [binding_id for binding_id, _requirement_id in parsed_items if binding_id not in bindings]
+        if missing_bindings:
+            return drf_coded_detail(
+                "binding_not_found",
+                patch_message(request, "error.binding_not_found", "The host is not bound to this baseline"),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        require_target_ids(request, [bindings[binding_id].target_id for binding_id, _requirement_id in parsed_items], "Operate")
+        from apps.patch_mgmt.utils.operation_log import log_patch_decision
+
+        results = []
+        errors = []
+        for binding_id, requirement_id in parsed_items:
+            try:
+                payload = confirm_patch_decision(
+                    request,
+                    baseline,
+                    binding_id=binding_id,
+                    requirement_id=requirement_id,
+                    decision=decision,
+                )
+            except PatchBusinessError as exc:
+                if len(parsed_items) == 1:
+                    return drf_coded_detail(exc.code, render_business_error(request, exc), status=status.HTTP_400_BAD_REQUEST)
+                errors.append(
+                    {
+                        "binding_id": binding_id,
+                        "requirement_id": requirement_id,
+                        "code": exc.code,
+                        "detail": render_business_error(request, exc),
+                    }
+                )
+                continue
+            log_patch_decision(request, bindings[binding_id].target.name, payload.get("catalog_url", ""), decision)
+            results.append(payload)
+        if not results:
+            first = errors[0]
+            return drf_coded_detail(first["code"], first["detail"], status=status.HTTP_400_BAD_REQUEST)
+        if len(parsed_items) == 1:
+            return Response(results[0])
+        return Response(
+            {
+                "decision": decision,
+                "succeeded": len(results),
+                "failed": len(errors),
+                "results": results,
+                "errors": errors,
+            }
         )
 
     @action(detail=True, methods=["post"])
@@ -490,4 +582,5 @@ class PatchBaselineViewSet(GlobalSharedResourceMixin, AuthViewSet):
         if count:
             binding_ids = list(bindings.values_list("id", flat=True))
             HostComplianceSnapshot.objects.filter(binding_id__in=binding_ids).delete()
+            HostPatchDecision.objects.filter(binding_id__in=binding_ids).delete()
         return count

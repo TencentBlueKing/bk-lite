@@ -1,8 +1,7 @@
 # APM 策略计算方式产品决策记忆
 
 - 最近更新：2026-10-29
-- 当前规格：`specs/changes/apm-policy-condition-flow/spec.md`（第五批，implemented，2026-10-29）；第四批 `specs/changes/apm-policy-scenario-fit/spec.md`（implemented，2026-10-29）；第三批 `specs/changes/apm-policy-conditions-and-scope/spec.md`（implemented）；第二批 `specs/changes/apm-alert-calc-catalog/spec.md`（implemented，提交 `aa7b2d9aea` / `af3db59cd1` / `a54e7d70e3`）；第一批 `specs/changes/apm-alert-calc-enrichment/spec.md`（implemented）
-- 长期契约：`specs/capabilities/apm-alerting.md`
+- 长期契约：`docs/design/product-decisions/apm-alerting.md`
 
 ## 产品定位
 

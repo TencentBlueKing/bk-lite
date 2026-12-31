@@ -109,12 +109,12 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["yeastar"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.enum]]
     namepass = ["asterisk"]
     [processors.enum.tagpass]
-        brand = ["yeastar"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "status"
         dest = "status"

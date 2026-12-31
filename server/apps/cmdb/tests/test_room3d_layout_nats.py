@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from apps.cmdb.nats import nats as N
+from apps.cmdb.utils.permission_util import InstanceCountPermission
 
 USER_INFO = {"user": "alice", "team": 1, "domain": "local"}
 ROOM_UUID = "11111111-1111-4111-8111-111111111111"
@@ -37,6 +38,11 @@ def _rack(inst_id=5, location="A03"):
 def _install_permission(monkeypatch, allowed=True, permission_map=None):
     permission_map = permission_map or {1: {"permission_instances_map": {}, "inst_names": []}}
     monkeypatch.setattr(N, "_build_nats_permission_map", lambda *a, **k: permission_map)
+    monkeypatch.setattr(
+        N,
+        "_build_nats_instance_count_permission",
+        lambda *a, **k: InstanceCountPermission(permissions_map=permission_map),
+    )
     monkeypatch.setattr(N.InstanceManage, "_has_topology_view_permission", lambda *a, **k: allowed)
     monkeypatch.setattr(N.ExcludeFieldsCache, "get_model_attrs", lambda *a, **k: [])
     monkeypatch.setattr(N.InstanceManage, "query_entity_by_uuids", lambda *a, **k: [])
@@ -48,13 +54,13 @@ def test_get_room3d_layout_ok_contract(monkeypatch):
     permission_map = _install_permission(monkeypatch)
     captured = {}
 
-    def fake_get_room_layout(server_room_id, permission_map=None, user=None):
+    def fake_get_room_layout(server_room_id, permission_map=None, user=None, **kwargs):
         captured["server_room_id"] = server_room_id
         captured["permission_map"] = permission_map
         captured["user"] = user
         return {"racks": [_rack()], "unplaced": [], "conflicts": [], "grid": {"max_row": 0, "max_col": 0}}
 
-    def fake_get_room3d_rack_device_summaries(rack_ids, permission_map=None, user=None):
+    def fake_get_room3d_rack_device_summaries(rack_ids, permission_map=None, user=None, **kwargs):
         captured["summary_rack_ids"] = rack_ids
         captured["summary_permission_map"] = permission_map
         captured["summary_user"] = user
@@ -133,10 +139,10 @@ def test_get_room3d_layout_ok_contract(monkeypatch):
 def test_get_room3d_layout_enriches_bound_device_alarms(monkeypatch):
     _install_permission(monkeypatch)
 
-    def fake_get_room_layout(server_room_id, permission_map=None, user=None):
+    def fake_get_room_layout(server_room_id, permission_map=None, user=None, **kwargs):
         return {"racks": [_rack()], "unplaced": [], "conflicts": [], "grid": {"max_row": 0, "max_col": 0}}
 
-    def fake_get_room3d_rack_device_summaries(rack_ids, permission_map=None, user=None):
+    def fake_get_room3d_rack_device_summaries(rack_ids, permission_map=None, user=None, **kwargs):
         return {
             RACK_UUID: {
                 "devices": [
@@ -202,10 +208,10 @@ def test_get_room3d_layout_enriches_bound_device_alarms(monkeypatch):
 def test_get_room3d_layout_soft_fails_when_monitor_rpc_raises(monkeypatch):
     _install_permission(monkeypatch)
 
-    def fake_get_room_layout(server_room_id, permission_map=None, user=None):
+    def fake_get_room_layout(server_room_id, permission_map=None, user=None, **kwargs):
         return {"racks": [_rack()], "unplaced": [], "conflicts": [], "grid": {"max_row": 0, "max_col": 0}}
 
-    def fake_get_room3d_rack_device_summaries(rack_ids, permission_map=None, user=None):
+    def fake_get_room3d_rack_device_summaries(rack_ids, permission_map=None, user=None, **kwargs):
         return {
             RACK_UUID: {
                 "devices": [
@@ -262,10 +268,10 @@ def test_get_room3d_layout_soft_fails_when_enrich_raises_unexpectedly(monkeypatc
 
     _install_permission(monkeypatch)
 
-    def fake_get_room_layout(server_room_id, permission_map=None, user=None):
+    def fake_get_room_layout(server_room_id, permission_map=None, user=None, **kwargs):
         return {"racks": [_rack()], "unplaced": [], "conflicts": [], "grid": {"max_row": 0, "max_col": 0}}
 
-    def fake_get_room3d_rack_device_summaries(rack_ids, permission_map=None, user=None):
+    def fake_get_room3d_rack_device_summaries(rack_ids, permission_map=None, user=None, **kwargs):
         return {
             RACK_UUID: {
                 "devices": [
@@ -555,6 +561,40 @@ def test_get_room3d_layout_denied_room(monkeypatch):
     )
 
     result = N.get_room3d_layout(server_room_id=7, user_info=USER_INFO)
+
+    assert result["result"] is False
+    assert result["data"] == {}
+    assert "无权限" in result["message"]
+
+
+@pytest.mark.unit
+def test_get_room3d_layout_denies_when_server_room_leaf_excludes_room(monkeypatch):
+    parent_map = {1: {"permission_instances_map": {}, "inst_names": []}}
+    leaf_map = {1: {"permission_instances_map": {"other-room": ["View"]}, "inst_names": ["other-room"]}}
+    monkeypatch.setattr(N, "_build_nats_permission_map", lambda *a, **k: parent_map)
+    monkeypatch.setattr(
+        N,
+        "_build_nats_instance_count_permission",
+        lambda *a, **k: InstanceCountPermission(
+            permissions_map=parent_map,
+            permission_by_model={"server_room": leaf_map, "rack": parent_map},
+            fallback_permissions_map=parent_map,
+        ),
+    )
+    monkeypatch.setattr(N.ExcludeFieldsCache, "get_model_attrs", lambda *a, **k: [])
+    monkeypatch.setattr(
+        N.InstanceManage,
+        "query_entity_by_uuid",
+        lambda inst_uuid: {**_room(), "organization": [1], "inst_name": "一号机房"},
+    )
+    monkeypatch.setattr(
+        N,
+        "rack_room",
+        SimpleNamespace(get_room_layout=lambda *a, **k: {"racks": [], "unplaced": [], "conflicts": [], "grid": {"max_row": 0, "max_col": 0}}),
+        raising=False,
+    )
+
+    result = N.get_room3d_layout(server_room_id=ROOM_UUID, user_info=USER_INFO)
 
     assert result["result"] is False
     assert result["data"] == {}

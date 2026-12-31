@@ -144,7 +144,18 @@ class ImportExportAuthorizationService:
         if cls.is_legacy_export_dependency_permission_mode():
             return datasource_ids, namespace_ids, datasource_namespace_ids
 
-        cls._validate_export_dependency_ids(request, ObjectType.DATASOURCE, datasource_ids, current_team)
+        canvas_types = {
+            ObjectType.DASHBOARD,
+            ObjectType.TOPOLOGY,
+            ObjectType.ARCHITECTURE,
+            ObjectType.SCREEN,
+            ObjectType.REPORT,
+            ObjectType.NETWORK_TOPOLOGY,
+        }
+        if ObjectType(object_type) in canvas_types:
+            cls._validate_export_dependency_org_ids(request, ObjectType.DATASOURCE, datasource_ids, current_team)
+        else:
+            cls._validate_export_dependency_ids(request, ObjectType.DATASOURCE, datasource_ids, current_team)
         cls._validate_export_dependency_ids(request, ObjectType.NAMESPACE, namespace_ids, current_team)
         return datasource_ids, namespace_ids, datasource_namespace_ids
 
@@ -166,6 +177,23 @@ class ImportExportAuthorizationService:
             ordered_ids,
             current_team,
         )
+        if set(allowed_ids) != object_ids:
+            raise PermissionDenied(oa_message("messages.export_dependency_denied", "导出依赖包含当前用户无权访问的对象"))
+
+    @classmethod
+    def _validate_export_dependency_org_ids(
+        cls,
+        request,
+        object_type: ObjectType,
+        object_ids: set[int],
+        current_team: int | None,
+    ) -> None:
+        if not object_ids:
+            return
+
+        ordered_ids = sorted(object_ids)
+        group_ids = cls._get_export_group_ids(request, current_team)
+        allowed_ids = cls._filter_ids_by_org(object_type, ordered_ids, current_team, group_ids)
         if set(allowed_ids) != object_ids:
             raise PermissionDenied(oa_message("messages.export_dependency_denied", "导出依赖包含当前用户无权访问的对象"))
 
@@ -250,7 +278,7 @@ class ImportExportAuthorizationService:
                     continue
 
                 permission_actions = []
-                if overwrite_allowed:
+                if overwrite_allowed and cls.can_operate_existing_object(request, object_type, existing, current_team):
                     permission_actions.append(ConflictAction.OVERWRITE.value)
                 permission_actions.append(ConflictAction.SKIP.value)
                 if create_allowed:
@@ -416,6 +444,26 @@ class ImportExportAuthorizationService:
                             ),
                         )
                     )
+                    continue
+
+                if (
+                    existing
+                    and action == ConflictAction.OVERWRITE.value
+                    and not cls.can_operate_existing_object(request, object_type, existing, current_team)
+                ):
+                    denied_permissions.append(
+                        cls.build_permission_error(
+                            object_type,
+                            item,
+                            [required_permission],
+                            oa_message(
+                                "messages.import_item_existing_denied",
+                                "{object_type} '{name}' 无权访问现有对象且缺少重命名所需权限",
+                                object_type=object_type.value,
+                                name=item.name,
+                            ),
+                        )
+                    )
 
         if denied_permissions:
             raise PermissionDenied(
@@ -505,6 +553,22 @@ class ImportExportAuthorizationService:
         return existing.id in allowed_instance_ids
 
     @classmethod
+    def can_operate_existing_object(cls, request, object_type: ObjectType, existing, current_team: int | None) -> bool:
+        if getattr(request.user, "is_superuser", False):
+            return True
+        if getattr(existing, "is_build_in", False):
+            return False
+        if not cls.can_access_existing_object(request, object_type, existing, current_team):
+            return False
+        permission_key = cls.EXPORT_PERMISSION_MAP[object_type].get("permission_key")
+        if not permission_key:
+            return True
+        from apps.operation_analysis.services.data_permission import compute_instance_permissions
+
+        permission_data = cls._get_permission_data(request, permission_key, current_team)
+        return "Operate" in compute_instance_permissions(existing, permission_data)
+
+    @classmethod
     def _filter_ids_by_scope(
         cls,
         request,
@@ -531,11 +595,6 @@ class ImportExportAuthorizationService:
             builtin_ids = model.objects.filter(id__in=object_ids, is_build_in=True).values_list("id", flat=True)
             allowed_ids.update(builtin_ids)
 
-        created_by = getattr(request.user, "username", None)
-        if created_by and model is not None:
-            creator_ids = model.objects.filter(id__in=object_ids, created_by=created_by).values_list("id", flat=True)
-            allowed_ids.update(creator_ids)
-
         return [object_id for object_id in object_ids if object_id in allowed_ids]
 
     @classmethod
@@ -552,7 +611,6 @@ class ImportExportAuthorizationService:
         current_team: int | None,
         group_ids: list[int] | None = None,
     ) -> list[int]:
-
         model = cls._get_org_scoped_model(object_type)
         if model is not None:
             queryset = model.objects.filter(id__in=object_ids)

@@ -1885,6 +1885,36 @@ class InstanceManage(object):
         return False
 
     @staticmethod
+    def _association_edge_identity(item, return_entity: bool):
+        edge = item.get("edge") if return_entity and isinstance(item, dict) else item
+        if not isinstance(edge, dict):
+            return ("obj", id(item))
+        if edge.get("_id") is not None:
+            return ("id", edge.get("_id"))
+        src_uuid = edge.get("src_inst_uuid")
+        dst_uuid = edge.get("dst_inst_uuid")
+        model_asst_id = edge.get("model_asst_id")
+        if src_uuid or dst_uuid or model_asst_id:
+            return ("uuid", src_uuid, dst_uuid, model_asst_id)
+        src_id = edge.get("src_inst_id")
+        dst_id = edge.get("dst_inst_id")
+        if src_id is not None or dst_id is not None:
+            return ("id_pair", src_id, dst_id, edge.get("src_model_id"), edge.get("dst_model_id"))
+        return ("obj", id(item))
+
+    @staticmethod
+    def _dedupe_association_edges(edge_items, return_entity: bool):
+        seen = set()
+        result = []
+        for item in edge_items:
+            key = InstanceManage._association_edge_identity(item, return_entity)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(item)
+        return result
+
+    @staticmethod
     def _load_association_edges(
         inst_value,
         model_id: str,
@@ -1904,7 +1934,7 @@ class InstanceManage(object):
                 dst_params.append({"field": "src_model_id", "type": "str=", "value": related_model})
             src_edge = ag.query_edge(INSTANCE_ASSOCIATION, src_params, return_entity=return_entity)
             dst_edge = ag.query_edge(INSTANCE_ASSOCIATION, dst_params, return_entity=return_entity)
-        edge_items = list(src_edge) + list(dst_edge)
+        edge_items = InstanceManage._dedupe_association_edges(list(src_edge) + list(dst_edge), return_entity)
         if edge_items or model_asst_id:
             return edge_items
         if InstanceManage._graph_is_falkordb():
@@ -1919,30 +1949,39 @@ class InstanceManage(object):
                     InstanceManage._association_edge_params("dst_inst_uuid", inst_value, None, None, None),
                     return_entity=return_entity,
                 )
-            return [
-                item
-                for item in list(src_edge) + list(dst_edge)
-                if InstanceManage._association_item_matches(
-                    item,
-                    inst_uuids,
-                    model_id,
-                    return_entity=return_entity,
-                    related_model=related_model,
-                )
-            ]
+            return InstanceManage._dedupe_association_edges(
+                [
+                    item
+                    for item in list(src_edge) + list(dst_edge)
+                    if InstanceManage._association_item_matches(
+                        item,
+                        inst_uuids,
+                        model_id,
+                        return_entity=return_entity,
+                        related_model=related_model,
+                    )
+                ],
+                return_entity,
+            )
         with GraphClient() as ag:
             scanned = ag.query_edge(INSTANCE_ASSOCIATION, [], return_entity=True if return_entity else True)
         if return_entity:
-            return [
-                item
+            return InstanceManage._dedupe_association_edges(
+                [
+                    item
+                    for item in scanned
+                    if InstanceManage._association_item_matches(item, inst_uuids, model_id, return_entity=True, related_model=related_model)
+                ],
+                True,
+            )
+        return InstanceManage._dedupe_association_edges(
+            [
+                item["edge"]
                 for item in scanned
                 if InstanceManage._association_item_matches(item, inst_uuids, model_id, return_entity=True, related_model=related_model)
-            ]
-        return [
-            item["edge"]
-            for item in scanned
-            if InstanceManage._association_item_matches(item, inst_uuids, model_id, return_entity=True, related_model=related_model)
-        ]
+            ],
+            False,
+        )
 
     @staticmethod
     def instance_association_instance_list_by_uuid(
@@ -1990,7 +2029,14 @@ class InstanceManage(object):
             dst = item.get("dst") or {}
             src_model_id = edge.get("src_model_id") or src.get("model_id")
             dst_model_id = edge.get("dst_model_id") or dst.get("model_id")
-            item_key = "src" if model_id == dst_model_id else "dst"
+            src_uuid = str(edge.get("src_inst_uuid") or src.get("inst_uuid") or "")
+            dst_uuid = str(edge.get("dst_inst_uuid") or dst.get("inst_uuid") or "")
+            if src_uuid and src_uuid == inst_uuid:
+                item_key = "dst"
+            elif dst_uuid and dst_uuid == inst_uuid:
+                item_key = "src"
+            else:
+                item_key = "src" if model_id == dst_model_id else "dst"
             if group_asst_id not in result:
                 visible_association = visible_associations.get(group_asst_id, {})
                 result[group_asst_id] = {
@@ -2007,12 +2053,16 @@ class InstanceManage(object):
             if endpoints_only:
                 peer = {
                     "model_asst_id": group_asst_id,
-                    "src_inst_uuid": edge.get("src_inst_uuid") or src.get("inst_uuid"),
-                    "dst_inst_uuid": edge.get("dst_inst_uuid") or dst.get("inst_uuid"),
+                    "src_inst_uuid": src_uuid,
+                    "dst_inst_uuid": dst_uuid,
                 }
             else:
-                peer = dict(item[item_key])
-                peer.update(inst_asst_id=edge["_id"])
+                peer = dict(item.get(item_key) or {})
+                peer.update(
+                    inst_asst_id=edge["_id"],
+                    src_inst_uuid=src_uuid,
+                    dst_inst_uuid=dst_uuid,
+                )
             result[group_asst_id]["inst_list"].append(peer)
 
         groups = list(result.values())
@@ -3251,23 +3301,47 @@ class InstanceManage(object):
         creator: str = "",
         condition_params: list = None,
         condition_logic: str = "AND",
+        permission_by_model: dict | None = None,
+        fallback_permissions_map: dict | None = None,
     ):
-        format_permission_dict = cls._build_format_permission_dict(permissions_map, creator)
+        count_kwargs = {
+            "label": INSTANCE,
+            "group_by_attr": group_by_attr,
+            "params": params or [],
+            "condition_params": list(condition_params or []),
+            "condition_logic": condition_logic,
+        }
+        if permission_by_model is not None:
+            count_kwargs["format_permission_dict"] = {}
+            count_kwargs["format_permission_by_model"] = {
+                str(model_id): cls._build_format_permission_dict(model_map or {}, creator) for model_id, model_map in permission_by_model.items()
+            }
+            count_kwargs["fallback_format_permission_dict"] = cls._build_format_permission_dict(
+                fallback_permissions_map if fallback_permissions_map is not None else permissions_map,
+                creator,
+            )
+        else:
+            count_kwargs["format_permission_dict"] = cls._build_format_permission_dict(permissions_map, creator)
 
         with GraphClient() as ag:
-            data = ag.entity_count(
-                label=INSTANCE,
-                group_by_attr=group_by_attr,
-                params=params or [],
-                format_permission_dict=format_permission_dict,
-                condition_params=list(condition_params or []),
-                condition_logic=condition_logic,
-            )
+            data = ag.entity_count(**count_kwargs)
         return data
 
     @classmethod
-    def model_inst_count(cls, permissions_map: dict, creator: str = ""):
-        return cls.group_inst_count(group_by_attr="model_id", permissions_map=permissions_map, creator=creator)
+    def model_inst_count(
+        cls,
+        permissions_map: dict,
+        creator: str = "",
+        permission_by_model: dict | None = None,
+        fallback_permissions_map: dict | None = None,
+    ):
+        return cls.group_inst_count(
+            group_by_attr="model_id",
+            permissions_map=permissions_map,
+            creator=creator,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
+        )
 
     @classmethod
     def license_instance_count(cls) -> dict:

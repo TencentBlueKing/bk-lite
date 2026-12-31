@@ -108,6 +108,8 @@
 # ---- 状态归一:电源 ok(1)/notInstalled(3 空槽)→1(正常),failed(2)→2(异常),unknown(4)→3(未知)。----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -118,6 +120,8 @@
 # ---- 状态归一:风扇 ok(1)→1(正常),failed(2)→2(异常),MIB 未定义值→3(未知，不告警)。----
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 3
@@ -161,4 +165,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["hirschmann"]
+        instance_id = ["{{ instance_id }}"]

@@ -6,7 +6,14 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.core.utils import current_team_scope
 from apps.node_mgmt.models.action import CollectorActionTask, CollectorActionTaskNode
-from apps.node_mgmt.models.installer import CollectorTask, CollectorTaskNode, ControllerTask, ControllerTaskNode
+from apps.node_mgmt.models.installer import (
+    CollectorTask,
+    CollectorTaskNode,
+    ControllerManualInstall,
+    ControllerManualInstallHost,
+    ControllerTask,
+    ControllerTaskNode,
+)
 from apps.node_mgmt.models.sidecar import CloudRegion, Collector, CollectorConfiguration, Node, NodeOrganization, SidecarApiToken
 from apps.node_mgmt.services import node as node_service
 from apps.node_mgmt.services.installer import InstallerService
@@ -918,6 +925,23 @@ def test_controller_install_allows_new_node_id_before_node_registration(monkeypa
     assert response.status_code == 200
     assert installed
     assert delayed == [((1,), {})]
+
+
+@pytest.mark.django_db
+def test_controller_manual_install_rejects_existing_sibling_node_without_recording(monkeypatch):
+    region = _region("manual-install-sibling")
+    sibling_node = _node(region, "manual-install-node-sibling", 2)
+    _patch_broad_permission(monkeypatch)
+    payload = _installer_payload("controller_manual_install", [1], node_id=sibling_node.id)
+    payload["cloud_region_id"] = region.id
+
+    response = installer_view.InstallerViewSet.as_view({"post": "controller_manual_install"})(
+        _request(payload, permissions=("cloud_region_node-Edit",))
+    )
+
+    assert response.status_code == 403
+    assert not ControllerManualInstall.objects.exists()
+    assert not ControllerManualInstallHost.objects.exists()
 
 
 @pytest.mark.django_db

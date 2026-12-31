@@ -42,7 +42,11 @@ import {
   buildDefaultFilterBindings,
   buildDataVariableRequestParams,
   resolveWidgetRequest,
+  restoreMetricQueryTimeBindings,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
+import {
+  migrateLegacyMetricQueryTimeParams,
+} from '@/app/ops-analysis/utils/dataSourceFormParams';
 import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
 import { readWidgetQuerySources } from '@/app/ops-analysis/composedLineBar/querySources';
 import { DataVariableRuntimeProvider, withDatasourceNamespace } from '@/app/ops-analysis/context/dataVariableRuntime';
@@ -54,7 +58,7 @@ import {
   type DataVariable,
 } from '@/app/ops-analysis/utils/dataVariable';
 import { optionQueryEditorContext } from '@/app/ops-analysis/utils/optionsQueryCandidates';
-import { applyParamInputOverrides, discardLinkedFilterDrafts } from '@/app/ops-analysis/utils/componentFilterOptions';
+import { applyParamInputOverrides, discardLinkedFilterDrafts, prefersCatalogOptionDeps } from '@/app/ops-analysis/utils/componentFilterOptions';
 import {
   clearComponentParamSwitch,
   findComponentSwitchParams,
@@ -420,7 +424,9 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     }
     return {
       ...canonicalSelectedDataSource,
-      params: applyParamInputOverrides(sourceParams, widgetParamOverrides),
+      params: applyParamInputOverrides(sourceParams, widgetParamOverrides, {
+        preferCatalogOptionDeps: prefersCatalogOptionDeps(canonicalSelectedDataSource),
+      }),
     };
   }, [canonicalSelectedDataSource, widgetParamOverrides]);
 
@@ -1006,6 +1012,15 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     const targetDataSource = loadedDataSource
       ? normalizeDatasourceItemParams(loadedDataSource)
       : undefined;
+    const composedCatalogs = valueConfig?.chartType === 'composedLineBar' && Array.isArray(valueConfig.sources)
+      ? (await Promise.all(valueConfig.sources.map(async (source) => {
+        const dataSource = source && typeof source === 'object' && 'dataSource' in source
+          ? (source as { dataSource?: string | number }).dataSource
+          : undefined;
+        const loaded = await ensureDataSource(dataSource);
+        return loaded ? normalizeDatasourceItemParams(loaded) : undefined;
+      }))).filter((item): item is DatasourceItem => Boolean(item))
+      : dataSources;
     if (!isCurrentConfigRequest(requestId)) {
       return;
     }
@@ -1021,7 +1036,9 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       setWidgetParamOverrides(widgetOverrides);
       const restoredDataSource = {
         ...targetDataSource,
-        params: applyParamInputOverrides(targetDataSource.params ?? [], widgetOverrides),
+        params: applyParamInputOverrides(targetDataSource.params ?? [], widgetOverrides, {
+          preferCatalogOptionDeps: prefersCatalogOptionDeps(targetDataSource),
+        }),
       };
       formValues.params = formValues.params || {};
 
@@ -1035,18 +1052,34 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       if (targetDataSource.params?.length) {
         setDefaultParamValues(targetDataSource.params, formValues.params);
         if (formValues.dataSourceParams?.length) {
+          formValues.dataSourceParams = migrateLegacyMetricQueryTimeParams(
+            formValues.dataSourceParams,
+            targetDataSource.params,
+          );
           restoreUserParamValues(
             formValues.dataSourceParams,
             formValues.params,
           );
         }
 
+        restoredDataSource.params.forEach((param) => {
+          if (!param.name || !isMultipleSelectInputConfig(param.inputConfig)) return;
+          const coerced = coerceValueForMultiple(
+            formValues.params[param.name] as Parameters<typeof coerceValueForMultiple>[0],
+            true,
+          );
+          if (coerced !== null) {
+            formValues.params[param.name] = coerced as typeof formValues.params[string];
+          }
+        });
+
         const previewDefs = computePreviewDefinitions(
           filterDefinitions,
           targetDataSource,
         );
-        restoredBindings = buildDefaultFilterBindings(
-          formValues.dataSourceParams?.length ? formValues.dataSourceParams : targetDataSource.params,
+        restoredBindings = restoreMetricQueryTimeBindings(
+          valueConfig?.dataSourceParams,
+          targetDataSource.params,
           previewDefs,
           valueConfig?.filterBindings,
         ) ?? {};
@@ -1082,7 +1115,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       tableConfig.setDetectedDisplayColumns([]);
     }
 
-    applyOpenedValueConfigToFormValues(formValues, valueConfig, targetDataSource);
+    applyOpenedValueConfigToFormValues(formValues, valueConfig, targetDataSource, composedCatalogs);
     singleValueConfig.setSelectedFields(formValues.selectedFields || []);
 
     singleValueConfig.setThresholdColors(
@@ -1148,7 +1181,14 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     (paramName: string, options: InputOption[]) => {
       resolvedParamOptionsRef.current.set(paramName, options);
       const currentParams = form.getFieldValue('params') || {};
-      const nextValue = reconcileComponentParamValue(currentParams[paramName], options);
+      const currentParam = effectiveDataSource?.params?.find((item) => item.name === paramName);
+      const currentValue = currentParam && isMultipleSelectInputConfig(currentParam.inputConfig)
+        ? coerceValueForMultiple(
+          currentParams[paramName],
+          true,
+        )
+        : currentParams[paramName];
+      const nextValue = reconcileComponentParamValue(currentValue, options);
       if (sameParamValue(nextValue, currentParams[paramName])) return;
       // setFieldValue 会走 rc-field-form 的 isEqual。字段 errors/warnings 初始共用同一个空数组，
       // 选项回填时再写一次就会报 circular references。setFieldsValue 不走这条比较。
@@ -1159,7 +1199,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         },
       });
     },
-    [form],
+    [effectiveDataSource?.params, form],
   );
 
   const handleInputConfigConfirm = (
@@ -1283,7 +1323,9 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
             const { dataSourceParams, filterBindings: bindings } = source as ValueConfig;
             const processed = processFormParamsForSubmit(
               formParams as Parameters<typeof processFormParamsForSubmit>[0],
-              applyParamInputOverrides(datasource.params, dataSourceParams),
+              applyParamInputOverrides(datasource.params, dataSourceParams, {
+                preferCatalogOptionDeps: prefersCatalogOptionDeps(datasource),
+              }),
             );
             return discardLinkedFilterDrafts(processed, datasource.params, filterDefinitions, bindings);
           });
@@ -1299,8 +1341,11 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         effectiveDataSource.params.forEach((param) => {
           const optionsForParam = resolvedParamOptionsRef.current.get(param.name);
           if (optionsForParam == null) return;
+          const currentValue = isMultipleSelectInputConfig(param.inputConfig)
+            ? coerceValueForMultiple(reconciledFormParams[param.name], true)
+            : reconciledFormParams[param.name];
           reconciledFormParams[param.name] = reconcileComponentParamValue(
-            reconciledFormParams[param.name],
+            currentValue,
             optionsForParam,
           );
         });
@@ -1332,6 +1377,11 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           formTopology,
           existingTopology,
         );
+      }
+
+      if (next.sceneWidgetType === 'application3D') {
+        // The alarm page size field is unmounted when alarm pages are disabled.
+        next.application3DWall = form.getFieldValue('application3DWall') ?? next.application3DWall;
       }
 
       return next;

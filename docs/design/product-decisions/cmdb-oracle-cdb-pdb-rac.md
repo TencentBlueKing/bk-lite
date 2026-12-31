@@ -1,7 +1,6 @@
 # Oracle 配置采集产品决策记忆
 
 - 最近更新：2026-09-15
-- 当前规格：`specs/changes/cmdb-oracle-cdb-pdb-rac/spec.md`
 
 ## 产品定位
 

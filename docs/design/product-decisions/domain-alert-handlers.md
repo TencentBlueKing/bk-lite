@@ -1,8 +1,6 @@
 # 领域告警处理人产品决策记忆
 
 - 最近更新：2026-12-02
-- 当前规格：`specs/changes/rum-alert-alignment/spec.md`
-- 相关规格：`specs/changes/domain-alert-handlers-assignment/spec.md`、`specs/changes/domain-alert-lifecycle-events/spec.md`、`specs/changes/domain-alert-reassign/spec.md`、`specs/changes/domain-alert-handlers-followup/spec.md`、`specs/changes/alert-center-source-close-hook/spec.md`
 
 ## 产品定位
 
@@ -41,7 +39,7 @@
 - 关单 / 认领 / 分派必填原因弹窗。
 - 日志自动恢复。
 - 升级、认领通知、创建当分派、历史回填、超级用户抢转。
-- 告警中心回写 APM / RUM 与外部监控源。WeOpsX 监控 / 日志的人工关闭回写见 `specs/changes/alert-center-source-close-hook/spec.md`。
+- 告警中心回写 APM / RUM 与外部监控源。WeOpsX 监控 / 日志的人工关闭回写见 [历史记录 alert-center-source-close-hook](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/alert-center-source-close-hook/spec.md)。
 - 把监控 / 日志整份生命周期通知从历史 `celery_logger` / `exc_info` 一次迁完（跟进规格只修 613 新增的分派通知路径）。
 
 ## 仍待确认
@@ -65,5 +63,4 @@
 
 - p398_613、p398_614 需求正文与 2026-09-07～09 对齐。
 - 告警组织与策略解耦：p398_639 及三域告警 `organizations` 生成时快照。
-- 规格：`specs/changes/domain-alert-handlers-assignment/spec.md`、`specs/changes/domain-alert-lifecycle-events/spec.md`、`specs/changes/domain-alert-reassign/spec.md`。
-- RUM 第四域：`specs/changes/rum-alert-alignment/spec.md`（2026-10-16）。处置规则沿用本文，不另开超级用户豁免或告警中心状态机。
+- RUM 第四域：[历史记录 rum-alert-alignment](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/rum-alert-alignment/spec.md)（2026-10-16）。处置规则沿用本文，不另开超级用户豁免或告警中心状态机。

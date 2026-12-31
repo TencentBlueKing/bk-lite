@@ -97,6 +97,8 @@
 
 [[processors.enum]]
     namepass = ["device_raid"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

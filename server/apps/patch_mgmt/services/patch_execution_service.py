@@ -23,6 +23,7 @@ from asgiref.sync import async_to_sync
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.logger import patch_mgmt_logger as logger
@@ -62,6 +63,7 @@ from apps.patch_mgmt.services.offline_catalog import (
     OfflineCatalogError,
     offline_catalog_is_available,
 )
+from apps.patch_mgmt.services.requirement_decision import boot_marker_changed, load_rebooted_install_host_ids
 from apps.patch_mgmt.services.target_execution_route import TargetTransport, resolve_target_execution_route
 from apps.patch_mgmt.services.target_node_context import is_container_target
 from apps.patch_mgmt.services.windows_dotnet import parse_windows_dotnet_release, windows_dotnet_decision, windows_dotnet_release_command
@@ -77,6 +79,7 @@ WINDOWS_PATCH_STAGE_DIR = "C:/Windows/Temp/bk-lite-patches"
 WINDOWS_OFFLINE_CATALOG_PATH = f"{WINDOWS_PATCH_STAGE_DIR}/{WINDOWS_OFFLINE_CATALOG_NAME}"
 ANSIBLE_TASK_POLL_INTERVAL_SECONDS = 1
 ANSIBLE_TASK_QUERY_TIMEOUT_SECONDS = 30
+BOOT_MARKER_RETRY_INTERVAL_SECONDS = 5
 ANSIBLE_ADHOC_MAX_TIMEOUT_SECONDS = 3600
 # Linux 常见的单参数上限为 128 KiB；保留一半余量给执行器和系统环境差异。
 LINUX_ASSESS_COMMAND_MAX_BYTES = 64 * 1024
@@ -142,6 +145,9 @@ def _extract_ansible_command_result(task_result: dict[str, Any], target_host: st
     }
     if error:
         normalized["error"] = str(error)
+    # 主机连不上时执行器也会补 exit_code=1，单独标出来，避免和命令失败混淆。
+    if str(host_result.get("raw_status") or "").upper().startswith("UNREACHABLE"):
+        normalized["unreachable"] = True
     return normalized
 
 
@@ -526,12 +532,119 @@ def _reboot_command(os_type: str) -> str:
 _PKG_NAME_RE = re.compile(r"^[a-zA-Z0-9.+_-]+$")
 
 
-def _manual_windows_install_command(detail, staged_path: str) -> str:
-    """生成手工 MSU/CAB 的 SYSTEM 静默安装与临时文件清理命令。"""
+WINDOWS_INSTALL_POLL_SECONDS = 5
+WINDOWS_INSTALL_COMMAND_TIMEOUT = 60
+_WINDOWS_JOB_TOKEN_RE = re.compile(r"^[0-9]+_[0-9]+$")
+
+
+def _windows_job_token(task_id: int, target_id: int) -> str:
+    return f"{int(task_id)}_{int(target_id)}"
+
+
+def _windows_job_paths(task_name: str, script_stem: str) -> tuple[str, str, str]:
+    return (
+        task_name,
+        f"C:\\Windows\\Temp\\{script_stem}.ps1",
+        f"C:\\Windows\\Temp\\{script_stem}.txt",
+    )
+
+
+def _windows_start_job_command(task_name: str, script_path: str, result_path: str, inner_script: str) -> str:
+    """启动 SYSTEM 安装任务。结果文件留给平台查询，这里不删除。"""
+    return (
+        "$ProgressPreference='SilentlyContinue';"
+        f"$sp='{script_path}';"
+        f"$rp='{result_path}';"
+        f"$tn='{task_name}';"
+        "if(Test-Path -LiteralPath $rp){Get-Content -LiteralPath $rp -Raw; exit 0};"
+        "$existing=Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue;"
+        "if($existing -and ($existing.State -eq 'Running' -or $existing.State -eq 'Queued')){Write-Output 'InstallJobRunning=True'; exit 0};"
+        f"@'\n{inner_script}\n'@ -replace '__RP__',$rp | Out-File -LiteralPath $sp -Encoding utf8 -Force;"
+        "$action=New-ScheduledTaskAction -Execute 'powershell.exe' "
+        "-Argument ('-NoProfile -ExecutionPolicy Bypass -File \"{0}\"' -f $sp);"
+        "$trigger=New-ScheduledTaskTrigger -Once -At (Get-Date).AddHours(1);"
+        "$principal=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest;"
+        "Register-ScheduledTask -TaskName $tn -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null;"
+        "Start-ScheduledTask -TaskName $tn;"
+        "Write-Output 'InstallJobStarted=True'"
+    )
+
+
+def _windows_query_job_command(task_name: str, script_path: str, result_path: str) -> str:
+    return (
+        "$ProgressPreference='SilentlyContinue';"
+        f"$sp='{script_path}';"
+        f"$rp='{result_path}';"
+        f"$tn='{task_name}';"
+        "if(Test-Path -LiteralPath $rp){Get-Content -LiteralPath $rp -Raw; exit 0};"
+        "$running=$false;"
+        "$task=Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue;"
+        "if($task -and ($task.State -eq 'Running' -or $task.State -eq 'Queued')){$running=$true};"
+        "if(-not $running){"
+        "$proc=@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | "
+        "Where-Object { $_.CommandLine -like ('*' + $sp + '*') });"
+        "if($proc.Count -gt 0){$running=$true}"
+        "};"
+        "Write-Output ('InstallJobRunning={0}' -f $running)"
+    )
+
+
+def _windows_cancel_job_command(task_name: str, script_path: str) -> str:
+    """结束安装进程树并删除计划任务。只删任务不会停止已经在跑的安装。"""
+    return (
+        "$ProgressPreference='SilentlyContinue';"
+        f"$sp='{script_path}';"
+        f"$tn='{task_name}';"
+        "$procs=@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | "
+        "Where-Object { $_.CommandLine -like ('*' + $sp + '*') });"
+        "foreach($proc in $procs){ taskkill /PID $proc.ProcessId /T /F | Out-Null };"
+        "Stop-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue;"
+        "Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue;"
+        "Write-Output 'InstallJobCancelled=True'"
+    )
+
+
+def _windows_cancel_manual_jobs_command(task_id: int, target_id: int) -> str:
+    token = _windows_job_token(task_id, target_id)
+    prefix = f"Manual_Patch_{token}_"
+    script_prefix = f"manual_patch_{token}_"
+    return (
+        "$ProgressPreference='SilentlyContinue';"
+        f"$prefix='{prefix}';"
+        f"$scriptPrefix='{script_prefix}';"
+        "$procs=@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | "
+        "Where-Object { $_.CommandLine -like ('*' + $scriptPrefix + '*') });"
+        "foreach($proc in $procs){ taskkill /PID $proc.ProcessId /T /F | Out-Null };"
+        "Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like ($prefix + '*') } | ForEach-Object {"
+        "Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue;"
+        "Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue"
+        "};"
+        "Write-Output 'InstallJobCancelled=True'"
+    )
+
+
+def _windows_cancel_offline_scan_command() -> str:
+    return (
+        "$ProgressPreference='SilentlyContinue';"
+        "$procs=@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | "
+        "Where-Object { $_.CommandLine -like '*BKLiteOfflineScan_*' });"
+        "foreach($proc in $procs){ taskkill /PID $proc.ProcessId /T /F | Out-Null };"
+        "Get-ScheduledTask -TaskName 'BKLiteOfflineScan_*' -ErrorAction SilentlyContinue | ForEach-Object {"
+        "Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue;"
+        "Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue"
+        "};"
+        "Write-Output 'OfflineScanCancelled=True'"
+    )
+
+
+def _manual_windows_install_command(detail, staged_path: str, job_token: str = "0_0") -> str:
+    """生成手工 MSU/CAB 的 SYSTEM 静默安装启动命令。"""
+    if not _WINDOWS_JOB_TOKEN_RE.match(job_token) and job_token != "0_0":
+        raise RuntimeError("Windows 安装作业标识无效")
     path = staged_path.replace("'", "''")
     expected_sha256 = (detail.package_sha256 or "").lower()
-    job_id = uuid.uuid4().hex[:12]
-    extract_dir = f"C:\\Windows\\Temp\\manual_patch_{job_id}_cab"
+    patch_id = int(detail.patch_id)
+    extract_dir = f"C:\\Windows\\Temp\\manual_patch_{job_token}_{patch_id}_cab"
     if detail.package_extension == ".cab":
         expansion_limit = cab_expansion_limit_bytes(detail.package_size)
         dism_arguments = f'/Online /Add-Package /PackagePath:"{staged_path}" /Quiet /NoRestart'.replace("'", "''")
@@ -560,9 +673,10 @@ def _manual_windows_install_command(detail, staged_path: str) -> str:
         launch_installer = f"$proc=Start-Process -FilePath 'wusa.exe' -ArgumentList '{arguments}' -Wait -PassThru;"
         cleanup_extract_dir = ""
     install_disk_bytes = manual_install_requirement_bytes([(detail.package_size, detail.package_extension)])
-    script_path = f"C:\\Windows\\Temp\\manual_patch_{job_id}.ps1"
-    result_path = f"C:\\Windows\\Temp\\manual_patch_{job_id}.txt"
-    task_name = f"Manual_Patch_{job_id}"
+    task_name, script_path, result_path = _windows_job_paths(
+        f"Manual_Patch_{job_token}_{patch_id}",
+        f"manual_patch_{job_token}_{patch_id}",
+    )
     inner_script = (
         "$ErrorActionPreference='Stop';"
         f"$path='{path}';"
@@ -584,25 +698,7 @@ def _manual_windows_install_command(detail, staged_path: str) -> str:
         "}catch{(\"InstallError={0}\" -f $_.Exception.Message) | Out-File -FilePath '__RP__' -Encoding ascii -Force}"
         f"finally{{{cleanup_extract_dir}Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue}}"
     )
-    return (
-        "$ProgressPreference='SilentlyContinue';"
-        f"$sp='{script_path}';"
-        f"$rp='{result_path}';"
-        f"$tn='{task_name}';"
-        f"$pkg='{path}';"
-        "if(Test-Path $rp){Remove-Item $rp -Force};"
-        f"@'\n{inner_script}\n'@ -replace '__RP__',$rp | Out-File $sp -Encoding utf8 -Force;"
-        "$action=New-ScheduledTaskAction -Execute 'powershell.exe' "
-        "-Argument ('-NoProfile -ExecutionPolicy Bypass -File \"{0}\"' -f $sp);"
-        "$trigger=New-ScheduledTaskTrigger -Once -At (Get-Date).AddHours(1);"
-        "$principal=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest;"
-        "Register-ScheduledTask -TaskName $tn -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null;"
-        "Start-ScheduledTask -TaskName $tn;"
-        "$w=0;while($w -lt 300 -and -not (Test-Path $rp)){Start-Sleep -Seconds 2;$w++};"
-        "Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue;"
-        "if(Test-Path $rp){Get-Content $rp;Remove-Item $rp -Force}else{Write-Output 'InstallResult= RebootRequired='};"
-        "Remove-Item $sp,$pkg -Force -ErrorAction SilentlyContinue"
-    )
+    return _windows_start_job_command(task_name, script_path, result_path, inner_script)
 
 
 def _install_commands(
@@ -611,6 +707,7 @@ def _install_commands(
     *,
     manual_paths: Optional[dict[int, str]] = None,
     linux_manager: str = "",
+    job_token: str = "0_0",
 ) -> list[str]:
     """根据目标主机包管理器和包名生成安装命令。
 
@@ -630,7 +727,7 @@ def _install_commands(
                 if detail.package_file:
                     staged_path = manual_paths.get(p.pk)
                     if staged_path:
-                        manual_commands.append(_manual_windows_install_command(detail, staged_path))
+                        manual_commands.append(_manual_windows_install_command(detail, staged_path, job_token))
                     continue
                 kb = (detail.kb_number or "").strip()
                 if kb:
@@ -640,11 +737,10 @@ def _install_commands(
         if not kb_list:
             return manual_commands or ["Write-Output no KB to install"]
         kb_filter = ",".join([f"'{kb}'" for kb in kb_list])
-        job_id = uuid.uuid4().hex[:12]
-        # SYSTEM 任务和外层 PowerShell 都需要能访问这些路径
-        script_path = f"C:\\Windows\\Temp\\wua_install_{job_id}.ps1"
-        result_path = f"C:\\Windows\\Temp\\wua_install_{job_id}.txt"
-        task_name = f"WUA_Install_{job_id}"
+        task_name, script_path, result_path = _windows_job_paths(
+            f"WUA_Install_{job_token}",
+            f"wua_install_{job_token}",
+        )
 
         # 内层脚本：在 SYSTEM 身份下运行 WUA 安装，结果写入 result_path
         inner_script = (
@@ -689,28 +785,9 @@ def _install_commands(
             "}"
         )
 
-        # 外层脚本：用 here-string 写脚本文件 -> 创建 SYSTEM 任务 -> 运行 -> 等待 -> 读结果 -> 清理
-        # 不用 base64 编码，避免 pywinrm run_ps 二次编码后超过 Windows 命令行 8191 字符限制
-        wua_command = (
-            "$ProgressPreference='SilentlyContinue';"
-            f"$sp='{script_path}';"
-            f"$rp='{result_path}';"
-            f"$tn='{task_name}';"
-            "if(Test-Path $rp){Remove-Item $rp -Force};"
-            # 用单引号 here-string 写脚本（字面量，不解析变量），替换结果路径占位符
-            f"@'\n{inner_script}\n'@ -replace '__RP__',$rp | Out-File $sp -Encoding utf8 -Force;"
-            # 创建并立即运行 SYSTEM 任务
-            'schtasks /create /ru SYSTEM /tn $tn /tr "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sp" /sc once /st 00:00 /f 2>&1;'
-            "schtasks /run /tn $tn 2>&1;"
-            # 轮询等待任务完成，最多 10 分钟
-            "$w=0;while($w -lt 300){Start-Sleep -Seconds 2;$q=schtasks /query /tn $tn /fo list /v;if($q -match 'Status\\s*:\\s*Ready'){break};$w++};"
-            # 删除任务
-            "schtasks /delete /tn $tn /f 2>&1;"
-            # 输出结果；若结果文件不存在表示 SYSTEM 任务异常或超时
-            "if(Test-Path $rp){Get-Content $rp;Remove-Item $rp -Force}else{Write-Output 'InstallResult= RebootRequired='};"
-            # 清理脚本文件
-            "Remove-Item $sp -Force -ErrorAction SilentlyContinue"
-        )
+        # 启动命令只负责拉起 SYSTEM 任务。等待、取消和读结果由平台轮询完成，
+        # 避免单条远程命令被 10 分钟等待或执行通道上限截断。
+        wua_command = _windows_start_job_command(task_name, script_path, result_path, inner_script)
         return [wua_command, *manual_commands]
 
     pkg_names: list[str] = []
@@ -735,6 +812,171 @@ def _install_commands(
     if linux_manager == "yum":
         return [f"yum install -y -- {quoted}"]
     return []
+
+
+def _windows_install_jobs(
+    patches: list[Patch],
+    manual_paths: Optional[dict[int, str]],
+    job_token: str,
+) -> list[dict[str, str]]:
+    """返回 Windows 安装作业的启动、查询和取消命令。"""
+    jobs: list[dict[str, str]] = []
+    manual_paths = manual_paths or {}
+    kb_list = []
+    for patch in patches:
+        try:
+            detail = patch.windows_detail
+            if detail.package_file:
+                staged_path = manual_paths.get(patch.pk)
+                if staged_path:
+                    task_name, script_path, result_path = _windows_job_paths(
+                        f"Manual_Patch_{job_token}_{int(detail.patch_id)}",
+                        f"manual_patch_{job_token}_{int(detail.patch_id)}",
+                    )
+                    jobs.append(
+                        {
+                            "start": _manual_windows_install_command(detail, staged_path, job_token),
+                            "query": _windows_query_job_command(task_name, script_path, result_path),
+                            "cancel": _windows_cancel_job_command(task_name, script_path),
+                        }
+                    )
+                continue
+            kb = (detail.kb_number or "").strip()
+            if kb:
+                kb_list.append(kb)
+        except Exception:
+            pass
+    if kb_list:
+        start_commands = _install_commands(patches, OSType.WINDOWS, manual_paths=manual_paths, job_token=job_token)
+        task_name, script_path, result_path = _windows_job_paths(
+            f"WUA_Install_{job_token}",
+            f"wua_install_{job_token}",
+        )
+        jobs.insert(
+            0,
+            {
+                "start": start_commands[0],
+                "query": _windows_query_job_command(task_name, script_path, result_path),
+                "cancel": _windows_cancel_job_command(task_name, script_path),
+            },
+        )
+    return jobs
+
+
+def _windows_command_text(result: dict[str, Any]) -> str:
+    stdout = str(result.get("stdout") or "")
+    stderr = str(result.get("stderr") or "")
+    return "\n".join(part for part in (stdout, stderr) if part)
+
+
+def _windows_output_has_install_result(stdout: str) -> bool:
+    text = stdout or ""
+    return "InstallResult=" in text or "InstallError=" in text or "No matching updates found" in text
+
+
+def _windows_cleanup_install_files_command(task_id: int, target_id: int) -> str:
+    token = _windows_job_token(task_id, target_id)
+    return (
+        "$ProgressPreference='SilentlyContinue';"
+        f"$wua='WUA_Install_{token}';"
+        "Stop-ScheduledTask -TaskName $wua -ErrorAction SilentlyContinue;"
+        "Unregister-ScheduledTask -TaskName $wua -Confirm:$false -ErrorAction SilentlyContinue;"
+        "Get-ScheduledTask -ErrorAction SilentlyContinue | "
+        f"Where-Object {{ $_.TaskName -like 'Manual_Patch_{token}_*' }} | ForEach-Object {{"
+        "Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue;"
+        "Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue"
+        "};"
+        f"Remove-Item -LiteralPath 'C:\\Windows\\Temp\\wua_install_{token}.ps1',"
+        f"'C:\\Windows\\Temp\\wua_install_{token}.txt' -Force -ErrorAction SilentlyContinue;"
+        f"Get-ChildItem -LiteralPath 'C:\\Windows\\Temp' -Filter 'manual_patch_{token}_*' "
+        "-ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue;"
+        "Write-Output 'InstallJobCleaned=True'"
+    )
+
+
+def _windows_read_install_results_command(task_id: int, target_id: int) -> str:
+    token = _windows_job_token(task_id, target_id)
+    return (
+        "$ProgressPreference='SilentlyContinue';"
+        "$parts=@();"
+        f"$wua='C:\\Windows\\Temp\\wua_install_{token}.txt';"
+        "if(Test-Path -LiteralPath $wua){$parts += (Get-Content -LiteralPath $wua -Raw)};"
+        f"Get-ChildItem -LiteralPath 'C:\\Windows\\Temp' -Filter 'manual_patch_{token}_*.txt' -ErrorAction SilentlyContinue | "
+        "ForEach-Object { $parts += (Get-Content -LiteralPath $_.FullName -Raw) };"
+        "if($parts.Count -eq 0){'InstallJobResult=Missing'}else{$parts -join \"`n\"}"
+    )
+
+
+def _windows_expected_install_result_count(patches: list[Patch]) -> int:
+    manual_count = 0
+    has_wua = False
+    for patch in patches:
+        try:
+            detail = patch.windows_detail
+        except Exception:
+            continue
+        if getattr(detail, "package_file", None):
+            manual_count += 1
+            continue
+        if (detail.kb_number or "").strip():
+            has_wua = True
+    return manual_count + (1 if has_wua else 0)
+
+
+def _windows_result_file_count(stdout: str) -> int:
+    text = stdout or ""
+    return len(_INSTALL_RESULT_RE.findall(text)) + text.count("InstallError=") + text.count("No matching updates found")
+
+
+def _windows_result_files_outcome(stdout: str, expected_count: int = 0) -> Optional[bool]:
+    text = stdout or ""
+    if "InstallJobResult=Missing" in text or "InstallJobResult=Incomplete" in text or not text.strip():
+        return None
+    if expected_count and _windows_result_file_count(text) < expected_count:
+        return None
+    if "InstallError=" in text or "No matching updates found" in text:
+        return False
+    codes = _INSTALL_RESULT_RE.findall(text)
+    if not codes:
+        return None
+    if all(code in ("2", "3") for code in codes):
+        return True
+    return False
+
+
+def cancel_windows_host_jobs(task_id: int, target_id: int, *, install: bool = False, scan: bool = False) -> None:
+    """尽力停止 Windows 上仍在运行的安装或离线扫描。失败不阻断后续核验。"""
+    target = PatchTarget.objects.filter(pk=target_id).first()
+    if target is None or target.os_type != OSType.WINDOWS:
+        return
+    commands: list[str] = []
+    if install:
+        token = _windows_job_token(task_id, target_id)
+        task_name, script_path, _result_path = _windows_job_paths(
+            f"WUA_Install_{token}",
+            f"wua_install_{token}",
+        )
+        commands.append(_windows_cancel_job_command(task_name, script_path))
+        commands.append(_windows_cancel_manual_jobs_command(task_id, target_id))
+    if scan:
+        commands.append(_windows_cancel_offline_scan_command())
+    for command in commands:
+        try:
+            _execute_command(
+                target,
+                command,
+                timeout=WINDOWS_INSTALL_COMMAND_TIMEOUT,
+                execution_id=f"cancel:{task_id}:{target_id}",
+            )
+        except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, SoftTimeLimitExceeded):
+                raise
+            logger.warning(
+                "event=windows_job_cancel_failed task_id=%s target_id=%s error_type=%s",
+                task_id,
+                target_id,
+                type(exc).__name__,
+            )
 
 
 def _windows_wua_searcher_setup(offline_cab_path: str | None = None, catalog_sha256: str = "") -> str:
@@ -802,12 +1044,16 @@ def _windows_system_powershell(script_body: str, *, wait_seconds: int, task_pref
         "Start-ScheduledTask -TaskName $tn;"
         f"$deadline=(Get-Date).AddSeconds({int(wait_seconds)});"
         "while(-not (Test-Path -LiteralPath $rp) -and (Get-Date) -lt $deadline){Start-Sleep -Seconds 2};"
-        "Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue;"
         "if(-not (Test-Path -LiteralPath $rp)){"
+        "$procs=@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like ('*' + $sp + '*') });"
+        "foreach($proc in $procs){ taskkill /PID $proc.ProcessId /T /F | Out-Null };"
+        "Stop-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue;"
+        "Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue;"
         "Write-Output '离线目录扫描未完成';"
         "Remove-Item -LiteralPath $sp -Force -ErrorAction SilentlyContinue;"
         "exit 1"
         "};"
+        "Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue;"
         "$text=Get-Content -LiteralPath $rp -Raw;"
         "Remove-Item -LiteralPath $sp,$rp -Force -ErrorAction SilentlyContinue;"
         "Write-Output $text;"
@@ -1737,6 +1983,9 @@ def _update_binding_after_assess(  # noqa: C901
     else:
         binding.compliance_status = ComplianceStatus.UNKNOWN
     binding.save(update_fields=["compliance_status", "missing_count", "last_evaluated_at", "updated_at"])
+    from apps.patch_mgmt.services.requirement_decision import apply_binding_decision_overlay
+
+    apply_binding_decision_overlay(binding)
 
 
 def _is_success(result: dict[str, Any]) -> bool:
@@ -1749,6 +1998,33 @@ def _is_success(result: dict[str, Any]) -> bool:
     if code is not None and int(code) != 0:
         return False
     return True
+
+
+def _rewrite_verify_success_reason(host: GovernanceTaskHost, target: PatchTarget, execution_id: str) -> None:
+    """验证成功后把主机原因改成评估结论，扫描原文留在日志。"""
+    try:
+        task_id = int(str(execution_id).split(":", 1)[0])
+    except (TypeError, ValueError):
+        return
+    task = GovernanceTask.objects.filter(pk=task_id, task_type=GovernanceTaskType.VERIFY).first()
+    if task is None:
+        return
+    reasons = []
+    seen = set()
+    for entry in task.result_snapshot or []:
+        if int(entry.get("host_id") or 0) != target.id:
+            continue
+        text = str(entry.get("reason") or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            reasons.append(text)
+    if not reasons:
+        return
+    reason = "；".join(reasons)
+    if host.reason == reason:
+        return
+    GovernanceTaskHost.objects.filter(pk=host.pk, stage="completed").update(reason=reason, updated_at=timezone.now())
+    host.reason = reason
 
 
 def _result_reason(result: dict[str, Any]) -> str:
@@ -1784,6 +2060,43 @@ _INSTALL_RESULT_MESSAGES = {
     "4": "WUA 安装失败",
     "5": "WUA 安装已中止",
 }
+_INSTALLER_EXIT_MESSAGES = {
+    5: "安装程序拒绝访问，请确认目标主机以管理员权限执行",
+    87: "安装程序参数无效",
+    1602: "安装已被取消",
+    1603: "安装过程中发生致命错误",
+    1618: "另一项安装正在进行，请稍后重试",
+    1619: "无法打开安装包",
+    1620: "安装包无效或已损坏",
+    1633: "该安装包不支持当前系统或架构",
+    1638: "已安装同一产品的另一版本",
+    1642: "安装程序找不到要升级的补丁",
+    3010: "安装完成，需要重启",
+    2147942405: "安装程序拒绝访问，请确认目标主机以管理员权限执行",
+    2147944003: "安装过程中发生致命错误",
+    2148468770: "组件存储安装失败，请检查磁盘空间和系统文件后重试",
+    2149842967: "该补丁不适用于这台主机",
+    2149842978: "Windows Update 未能安装该补丁",
+    2359303: "该补丁已安装或不适用于这台主机",
+}
+
+
+def _normalize_installer_exit_code(code: int) -> int:
+    return code + 2**32 if code < 0 else code
+
+
+def describe_windows_install_error(message: str) -> str:
+    text = str(message or "").strip()
+    match = re.search(r"installer exit code (-?\d+)", text)
+    if not match:
+        return text
+    raw_code = int(match.group(1))
+    mapped = _INSTALLER_EXIT_MESSAGES.get(raw_code) or _INSTALLER_EXIT_MESSAGES.get(_normalize_installer_exit_code(raw_code))
+    hex_code = f"0x{_normalize_installer_exit_code(raw_code):08X}"
+    if mapped:
+        return f"{mapped}（错误码 {raw_code} / {hex_code}）"
+    return f"安装程序失败（错误码 {raw_code} / {hex_code}）"
+
 
 CONTAINER_REBOOT_SKIPPED_REASON = "安装完成；当前目标为容器节点，已跳过主机重启。" "如需重新加载运行进程，请通过容器平台重启或重新部署"
 
@@ -1803,11 +2116,12 @@ def _parse_windows_install_result(result: dict[str, Any]) -> tuple[bool, str, Op
     combined_output = "\n".join(part for part in (stdout, stderr) if part)
 
     if "No matching updates found" in combined_output:
-        return False, "未找到匹配的更新，KB 号可能不存在于 Windows Update", False
+        return False, "未在 Windows Update 中找到该补丁。目录外补丁请先在补丁库上传 MSU 或 CAB，再重新安装", False
 
     install_error_match = re.search(r"InstallError=(.+)", combined_output)
     if install_error_match:
-        return False, f"WUA 安装异常：{install_error_match.group(1)[:256]}", False
+        detail = describe_windows_install_error(install_error_match.group(1)[:256])
+        return False, f"WUA 安装异常：{detail}", False
 
     # Ansible 可能在外层 rc 非零时把 PowerShell 输出放入 stderr；
     # 只要有明确的 InstallResult 协议，就以该协议为准。
@@ -1887,9 +2201,26 @@ def _windows_reboot_check_command() -> str:
     )
 
 
-def _install_activity_command(os_type: str) -> str:
+def _install_activity_command(os_type: str, task_id: Optional[int] = None, target_id: Optional[int] = None) -> str:
     """返回仅查询安装进程状态的只读命令。"""
     if os_type == OSType.WINDOWS:
+        if task_id is not None and target_id is not None:
+            token = _windows_job_token(task_id, target_id)
+            return (
+                "$ProgressPreference='SilentlyContinue';"
+                "$running=$false;"
+                "$tasks=@(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {"
+                f"$_.TaskName -eq 'WUA_Install_{token}' -or $_.TaskName -like 'Manual_Patch_{token}_*'"
+                "});"
+                "if(@($tasks | Where-Object { $_.State -eq 'Running' -or $_.State -eq 'Queued' }).Count -gt 0)"
+                "{$running=$true};"
+                "if(-not $running){"
+                "$procs=@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | "
+                f"Where-Object {{ $_.CommandLine -like '*wua_install_{token}*' -or $_.CommandLine -like '*manual_patch_{token}_*' }});"
+                "if($procs.Count -gt 0){$running=$true}"
+                "};"
+                '"InstallProcessRunning={0}" -f $running'
+            )
         return (
             '$running=Get-ScheduledTask -TaskName "WUA_Install_*" -ErrorAction SilentlyContinue '
             '| Where-Object {$_.State -eq "Running"};'
@@ -1916,12 +2247,12 @@ def _boot_marker_command(os_type: str) -> str:
     return "cat /proc/sys/kernel/random/boot_id"
 
 
-def _read_boot_marker(
+def _probe_boot_marker(
     target: PatchTarget,
     execution_id: str,
     timeout: int = 30,
-) -> str:
-    """读取目标机当前启动标识；失败返回空串，不执行任何写操作。"""
+) -> tuple[str, str]:
+    """读取启动标识，并区分执行链路不可用与标识读不到。"""
     command = _boot_marker_command(target.os_type)
     try:
         result = _execute_command(
@@ -1934,11 +2265,74 @@ def _read_boot_marker(
         if isinstance(exc, SoftTimeLimitExceeded):
             raise
         logger.warning("读取启动标识失败 target=%s: %s", target.id, exc)
-        return ""
+        return "", "unreachable"
+    if not isinstance(result, dict) or result.get("unreachable"):
+        return "", "unreachable"
+    stdout = str(result.get("stdout") or "").strip()
+    exit_code = result.get("exit_code")
+    command_failed = exit_code is not None and int(exit_code) != 0
+    if result.get("error") and not stdout and not command_failed:
+        return "", "unreachable"
     if not _is_success(result):
-        return ""
+        return "", "marker_unreadable"
     lines = str(result.get("stdout") or "").strip().splitlines()
-    return lines[0][:128] if lines else ""
+    marker = lines[0][:128] if lines else ""
+    if not marker:
+        return "", "marker_unreadable"
+    return marker, "ok"
+
+
+def _read_boot_marker(
+    target: PatchTarget,
+    execution_id: str,
+    timeout: int = 30,
+) -> str:
+    """读取目标机当前启动标识；失败返回空串，不执行任何写操作。"""
+    marker, _status = _probe_boot_marker(target, execution_id=execution_id, timeout=timeout)
+    return marker
+
+
+def _store_host_boot_marker(host: GovernanceTaskHost, execution_id: str, attempts: int = 1, mark_missing: bool = False) -> None:
+    """把当前启动标识写到主机记录，供之后判断是否已经重启。"""
+    target = PatchTarget.objects.filter(pk=host.target_id).first()
+    if target is None:
+        return
+    marker = _read_boot_marker(target, execution_id)
+    for attempt in range(2, attempts + 1):
+        if marker:
+            break
+        time.sleep(BOOT_MARKER_RETRY_INTERVAL_SECONDS)
+        marker = _read_boot_marker(target, f"{execution_id}:{attempt}")
+    if not marker:
+        # 读不到标识时仍记下这次安装在等重启，避免之后评估把它当成没装过。
+        if mark_missing:
+            GovernanceTaskHost.objects.filter(pk=host.pk, error_code="").update(
+                error_code="install_boot_marker_unavailable",
+                updated_at=timezone.now(),
+            )
+            if not host.error_code:
+                host.error_code = "install_boot_marker_unavailable"
+        return
+    GovernanceTaskHost.objects.filter(pk=host.pk).update(boot_marker_before=marker, updated_at=timezone.now())
+    host.boot_marker_before = marker
+
+
+def inspect_reboot_recovery(
+    target: PatchTarget,
+    host: GovernanceTaskHost,
+    execution_id: str,
+) -> tuple[str, str]:
+    """沿真实执行链路判断重启后是否恢复，返回 (结果, 用户可见原因)。"""
+    current_marker, probe_status = _probe_boot_marker(target, execution_id=execution_id)
+    if probe_status == "unreachable":
+        return "unreachable", "重启后执行链路不可用，继续等待主机恢复"
+    if probe_status == "marker_unreadable" or not current_marker:
+        return "marker_unreadable", "重启后启动标识不可用，继续等待主机恢复"
+    if not host.boot_marker_before:
+        return "marker_unreadable", "重启后启动标识不可用，继续等待主机恢复"
+    if not boot_marker_changed(host.boot_marker_before, current_marker):
+        return "marker_unchanged", "主机执行链路已恢复，但启动标识未变化，继续等待"
+    return "recovered", "主机已恢复"
 
 
 def _parse_linux_reboot_check_result(result: dict[str, Any]) -> tuple[Optional[bool], str]:
@@ -1982,6 +2376,17 @@ def _execute_reboot(target: PatchTarget, host: GovernanceTaskHost, execution_id:
         return
     host.boot_marker_before = _read_boot_marker(target, execution_id)
     host.save(update_fields=["boot_marker_before", "updated_at"])
+    if not host.boot_marker_before:
+        _record_host_result(
+            host,
+            stage="reboot_failed",
+            stage_color="error",
+            reason="重启前未能读取启动标识，未下发重启命令",
+            failed_stage="reboot",
+            error_code="boot_marker_unavailable",
+            can_retry=True,
+        )
+        return
     command = _reboot_command(target.os_type)
     try:
         result = _execute_command(
@@ -2311,6 +2716,115 @@ def _linux_install_disk_reason(
     )
 
 
+def _touch_install_heartbeat(host: GovernanceTaskHost) -> None:
+    filters = {"pk": host.pk, "stage": "installing"}
+    if host.execution_token:
+        filters["execution_token"] = host.execution_token
+    GovernanceTaskHost.objects.filter(**filters).update(last_heartbeat_at=timezone.now(), updated_at=timezone.now())
+
+
+def _begin_windows_install_reconcile(host: GovernanceTaskHost, target: PatchTarget, reason: str) -> None:
+    from apps.patch_mgmt.config import RECONCILE_TIMEOUT
+    from apps.patch_mgmt.tasks import reconcile_governance_host
+
+    cancel_windows_host_jobs(host.task_id, target.id, install=True)
+    now = timezone.now()
+    filters = {"pk": host.pk, "stage": "installing"}
+    if host.execution_token:
+        filters["execution_token"] = host.execution_token
+    updated = GovernanceTaskHost.objects.filter(**filters).update(
+        stage="reconciling",
+        stage_color="processing",
+        reason=reason,
+        timeout_reason=reason,
+        error_code="install_timeout_unknown",
+        failed_stage="install",
+        reconcile_deadline_at=now + timedelta(seconds=RECONCILE_TIMEOUT),
+        can_retry=False,
+        last_heartbeat_at=now,
+        updated_at=now,
+    )
+    host.refresh_from_db()
+    if updated:
+        reconcile_governance_host.apply_async(args=[host.task_id, target.id])
+
+
+def _poll_windows_install_job(
+    target: PatchTarget,
+    host: GovernanceTaskHost,
+    job: dict[str, str],
+    *,
+    deadline: float,
+    execution_id: str,
+) -> tuple[Optional[dict[str, Any]], str]:
+    """启动并轮询一个 Windows 安装作业。
+
+    返回 (结果, 状态)。状态为 done / reconcile / timeout。
+    """
+    remaining = max(1, int(deadline - time.monotonic()))
+    start_timeout = min(WINDOWS_INSTALL_COMMAND_TIMEOUT, remaining)
+    try:
+        result = _execute_command(
+            target,
+            job["start"],
+            timeout=start_timeout,
+            execution_id=execution_id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        if isinstance(exc, SoftTimeLimitExceeded):
+            raise
+        if _is_timeout_value(exc):
+            return None, "timeout"
+        logger.exception("任务 %s 目标 %s 安装启动异常", host.task_id, target.id)
+        return {"error": str(exc), "exit_code": None}, "done"
+    _append_host_log(host, job["start"], result)
+    if _is_timeout_result(result):
+        return None, "timeout"
+    stdout = _windows_command_text(result)
+    if (
+        _windows_output_has_install_result(stdout)
+        or result.get("error")
+        or ("InstallJobStarted=True" not in stdout and "InstallJobRunning=True" not in stdout)
+    ):
+        return result, "done"
+
+    while time.monotonic() < deadline:
+        time.sleep(min(WINDOWS_INSTALL_POLL_SECONDS, max(deadline - time.monotonic(), 0)))
+        if time.monotonic() >= deadline:
+            break
+        _touch_install_heartbeat(host)
+        query_timeout = min(WINDOWS_INSTALL_COMMAND_TIMEOUT, max(1, int(deadline - time.monotonic())))
+        try:
+            result = _execute_command(
+                target,
+                job["query"],
+                timeout=query_timeout,
+                execution_id=execution_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, SoftTimeLimitExceeded):
+                raise
+            if _is_timeout_value(exc):
+                return None, "timeout"
+            logger.warning(
+                "event=windows_install_query_failed task_id=%s target_id=%s error_type=%s",
+                host.task_id,
+                target.id,
+                type(exc).__name__,
+            )
+            continue
+        if _is_timeout_result(result):
+            return None, "timeout"
+        stdout = _windows_command_text(result)
+        if _windows_output_has_install_result(stdout):
+            _append_host_log(host, job["query"], result)
+            return result, "done"
+        if "InstallJobRunning=False" in stdout:
+            _append_host_log(host, job["query"], result)
+            return result, "reconcile"
+    return result if isinstance(result, dict) else {}, "reconcile"
+
+
 def _execute_install(  # noqa: C901
     target: PatchTarget,
     host: GovernanceTaskHost,
@@ -2478,11 +2992,13 @@ def _execute_install(  # noqa: C901
                 )
                 _fail_install_preflight(host, disk_reason, disk_code)
                 return
+    job_token = _windows_job_token(host.task_id, target.id) if target.os_type == OSType.WINDOWS else "0_0"
     commands = _install_commands(
         patches,
         target.os_type,
         manual_paths=manual_paths if target.os_type == OSType.WINDOWS else None,
         linux_manager=linux_manager,
+        job_token=job_token,
     )
     if staging_errors and commands == ["Write-Output no KB to install"]:
         commands = []
@@ -2501,6 +3017,57 @@ def _execute_install(  # noqa: C901
     overall_reasons: list[str] = list(staging_errors)
     windows_results: list[tuple[bool, str, Optional[bool]]] = []
     execution_failed = bool(staging_errors)
+    if target.os_type == OSType.WINDOWS and commands and commands != ["Write-Output no KB to install"]:
+        jobs = _windows_install_jobs(patches, manual_paths, job_token)
+        deadline = time.monotonic() + max(int(timeout), 1)
+        for job in jobs:
+            last_result, status = _poll_windows_install_job(
+                target,
+                host,
+                job,
+                deadline=deadline,
+                execution_id=execution_id,
+            )
+            if status == "timeout":
+                handle_host_execution_timeout(host.task_id, target.id)
+                return
+            if status == "reconcile":
+                _begin_windows_install_reconcile(
+                    host,
+                    target,
+                    "安装结果尚未返回，已停止空等并转入结果核验",
+                )
+                return
+            if not isinstance(last_result, dict):
+                last_result = {"error": str(last_result), "exit_code": None}
+            if last_result.get("error") and not _windows_output_has_install_result(_windows_command_text(last_result)):
+                overall_reasons.append(f"执行器异常: {last_result.get('error')}")
+                execution_failed = True
+                windows_results.append((False, f"执行器异常: {last_result.get('error')}", False))
+                continue
+            parsed_result = _parse_windows_install_result(last_result)
+            windows_results.append(parsed_result)
+            overall_reasons.append(parsed_result[1])
+            if not parsed_result[0]:
+                execution_failed = True
+        try:
+            cleanup = _windows_cleanup_install_files_command(host.task_id, target.id)
+            _execute_command(
+                target,
+                cleanup,
+                timeout=WINDOWS_INSTALL_COMMAND_TIMEOUT,
+                execution_id=execution_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, SoftTimeLimitExceeded):
+                raise
+            logger.warning(
+                "event=windows_install_cleanup_failed task_id=%s target_id=%s error_type=%s",
+                host.task_id,
+                target.id,
+                type(exc).__name__,
+            )
+        commands = []
     for command in commands:
         try:
             last_result = _execute_command(
@@ -2552,7 +3119,7 @@ def _execute_install(  # noqa: C901
                 reason=reason,
                 failed_stage="install_preflight" if disk_failure else "install",
                 error_code="disk_insufficient" if disk_failure else "",
-                can_retry="未找到匹配的更新" not in reason,
+                can_retry=True,
             )
             return
         reboot_values = [item[2] for item in windows_results]
@@ -2629,13 +3196,14 @@ def _record_install_reboot_result(
 ) -> None:
     """按安装后的重启探测三态回写主机阶段。"""
     if reboot_required is True:
-        _record_host_result(
+        if _record_host_result(
             host,
             stage="pending_reboot",
             stage_color="warning",
             exit_code=exit_code,
             reason=f"安装完成，检测到需要重启（{check_reason}）",
-        )
+        ):
+            _store_host_boot_marker(host, f"install-marker:{host.task_id}:{host.target_id}", attempts=3, mark_missing=True)
         return
     if reboot_required is False:
         _record_host_result(
@@ -2646,7 +3214,7 @@ def _record_install_reboot_result(
             reason=f"安装完成，无需重启（{check_reason}）",
         )
         return
-    _record_host_result(
+    if _record_host_result(
         host,
         stage="pending_reboot",
         stage_color="warning",
@@ -2654,7 +3222,8 @@ def _record_install_reboot_result(
         reason=f"安装完成，但无法判断是否需要重启，已转为待重启（{check_reason}）",
         failed_stage="reboot_check",
         error_code="reboot_requirement_unknown",
-    )
+    ):
+        _store_host_boot_marker(host, f"install-marker:{host.task_id}:{host.target_id}", attempts=3, mark_missing=True)
 
 
 def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id: str, timeout: int) -> None:
@@ -2710,6 +3279,16 @@ def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id:
                 execution_id=execution_id,
             )
     elif _is_assess_success(result):
+        # 只有还在等重启的主机才需要多探测一次，用来识别平台外的重启；须先于合规汇总写入。
+        awaiting_hosts = list(
+            GovernanceTaskHost.objects.filter(
+                target_id=target.id,
+                stage="pending_reboot",
+                task__task_type=GovernanceTaskType.INSTALL,
+            ).filter(Q(boot_marker_before__gt="") | Q(error_code__in=("install_boot_marker_unavailable", "reboot_requirement_unknown")))
+        )
+        if len(load_rebooted_install_host_ids(awaiting_hosts)) < len(awaiting_hosts):
+            _store_host_boot_marker(host, execution_id)
         written = _record_host_result(
             host,
             stage="completed",
@@ -2719,6 +3298,7 @@ def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id:
         )
         if written:
             _update_binding_after_assess(target, success=True, result=result, execution_id=execution_id)
+            _rewrite_verify_success_reason(host, target, execution_id)
     else:
         written = _record_host_result(
             host,
@@ -2733,12 +3313,14 @@ def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id:
             _update_binding_after_assess(target, success=False, result=result, execution_id=execution_id)
 
 
-def reconcile_install_host(
+def reconcile_install_host(  # noqa: C901
     task: GovernanceTask,
     host: GovernanceTaskHost,
     target: PatchTarget,
 ) -> str:
     """只读核验安装结果，返回 installed/running/not_installed/unknown。"""
+    from apps.patch_mgmt.config import get_stage_timeout
+
     execution_id = f"reconcile:{task.id}:{target.id}"
     binding = getattr(target, "baseline_binding", None)
     if binding is None:
@@ -2748,11 +3330,64 @@ def reconcile_install_host(
     )
     if not requirements:
         return "unknown"
+
+    windows_file_outcome = None
+    if target.os_type == OSType.WINDOWS:
+        selected_patch_ids = [
+            int(item["patch_id"]) for item in (task.risk_snapshot or []) if int(item.get("host_id") or 0) == target.id and item.get("patch_id")
+        ]
+        selected_patch_ids = list(dict.fromkeys(selected_patch_ids))
+        expected_patch_ids = selected_patch_ids if selected_patch_ids else (task.patch_list or [])
+        patches = list(Patch.objects.filter(pk__in=expected_patch_ids).select_related("windows_detail"))
+        expected_count = _windows_expected_install_result_count(patches)
+        result_command = _windows_read_install_results_command(task.id, target.id)
+        try:
+            result_file = _execute_command(
+                target,
+                result_command,
+                timeout=WINDOWS_INSTALL_COMMAND_TIMEOUT,
+                execution_id=execution_id,
+            )
+            _append_host_log(host, result_command, result_file)
+            windows_file_outcome = _windows_result_files_outcome(
+                _windows_command_text(result_file),
+                expected_count=expected_count,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("安装结果文件核验失败 task=%s target=%s: %s", task.id, target.id, exc)
+            windows_file_outcome = None
+        if windows_file_outcome is True:
+            reboot_command = _windows_reboot_check_command()
+            try:
+                reboot_result = _execute_command(
+                    target,
+                    reboot_command,
+                    timeout=300,
+                    execution_id=execution_id,
+                )
+                _append_host_log(host, reboot_command, reboot_result)
+                reboot_required, reboot_reason = _parse_linux_reboot_check_result(reboot_result)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("安装结果核验重启判断失败 task=%s target=%s: %s", task.id, target.id, exc)
+                reboot_required, reboot_reason = None, f"执行器调用异常: {exc}"
+            _record_install_reboot_result(host, reboot_required, reboot_reason, 0)
+            try:
+                _execute_command(
+                    target,
+                    _windows_cleanup_install_files_command(task.id, target.id),
+                    timeout=WINDOWS_INSTALL_COMMAND_TIMEOUT,
+                    execution_id=execution_id,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("安装结果文件清理失败 task=%s target=%s: %s", task.id, target.id, exc)
+            return "installed"
+
+    assess_timeout = get_stage_timeout("assess") if target.os_type == OSType.WINDOWS else 300
     try:
         assess_result = _execute_assessment_commands(
             target,
             requirements,
-            timeout=300,
+            timeout=assess_timeout,
             execution_id=execution_id,
             host=host,
         )
@@ -2792,9 +3427,19 @@ def reconcile_install_host(
             logger.warning("安装结果核验重启判断失败 task=%s target=%s: %s", task.id, target.id, exc)
             reboot_required, reboot_reason = None, f"执行器调用异常: {exc}"
         _record_install_reboot_result(host, reboot_required, reboot_reason, 0)
+        if target.os_type == OSType.WINDOWS:
+            try:
+                _execute_command(
+                    target,
+                    _windows_cleanup_install_files_command(task.id, target.id),
+                    timeout=WINDOWS_INSTALL_COMMAND_TIMEOUT,
+                    execution_id=execution_id,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("安装结果文件清理失败 task=%s target=%s: %s", task.id, target.id, exc)
         return "installed"
 
-    activity_command = _install_activity_command(target.os_type)
+    activity_command = _install_activity_command(target.os_type, task.id, target.id)
     try:
         activity_result = _execute_command(
             target,
@@ -2810,6 +3455,20 @@ def reconcile_install_host(
 
     if activity is True:
         return "running"
+    if target.os_type == OSType.WINDOWS:
+        # 停掉调用脚本后，WUA 仍可能继续安装。评估尚未满足时不能立刻判未安装。
+        if windows_file_outcome is False and activity is False:
+            try:
+                _execute_command(
+                    target,
+                    _windows_cleanup_install_files_command(task.id, target.id),
+                    timeout=WINDOWS_INSTALL_COMMAND_TIMEOUT,
+                    execution_id=execution_id,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("安装结果文件清理失败 task=%s target=%s: %s", task.id, target.id, exc)
+            return "not_installed"
+        return "unknown"
     if activity is False:
         return "not_installed"
     return "unknown"
@@ -2821,16 +3480,17 @@ def reconcile_reboot_host(
     target: PatchTarget,
 ) -> str:
     """只读核验重启结果，绝不再次下发重启命令。"""
-    if not _check_host_reachable(target):
-        return "running"
-    current_marker = _read_boot_marker(
+    status, reason = inspect_reboot_recovery(
         target,
+        host,
         execution_id=f"reconcile-reboot:{task.id}:{target.id}",
     )
-    if not host.boot_marker_before or not current_marker:
-        return "unknown"
-    if current_marker == host.boot_marker_before:
-        return "running"
+    if status != "recovered":
+        if host.reason != reason:
+            GovernanceTaskHost.objects.filter(pk=host.pk, stage="reconciling").update(reason=reason)
+        if status == "unreachable":
+            return "running"
+        return "unknown" if status == "marker_unreadable" else "running"
     _record_host_result(
         host,
         stage="pending_reboot",
@@ -2848,8 +3508,25 @@ def reconcile_host_result(task_id: int, target_id: int) -> None:
 
     try:
         task = GovernanceTask.objects.get(pk=task_id)
+    except GovernanceTask.DoesNotExist:
+        logger.warning("结果核验对象不存在 task=%s target=%s", task_id, target_id)
+        return
+    try:
         target = PatchTarget.objects.get(pk=target_id)
-    except (GovernanceTask.DoesNotExist, PatchTarget.DoesNotExist):
+    except PatchTarget.DoesNotExist:
+        host = GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="reconciling").first()
+        if host is not None and task.task_type == GovernanceTaskType.REBOOT:
+            _record_host_result(
+                host,
+                stage="reboot_failed",
+                stage_color="error",
+                reason="重启后目标主机已不存在，无法确认恢复",
+                failed_stage="reboot",
+                can_retry=True,
+            )
+            if _finalize_task_status(task):
+                _run_terminal_followups(task)
+            return
         logger.warning("结果核验对象不存在 task=%s target=%s", task_id, target_id)
         return
 
@@ -2906,7 +3583,8 @@ def reconcile_host_result(task_id: int, target_id: int) -> None:
             reason="结果核验窗口已结束，仍无法确认实际执行结果，请人工确认",
             failed_stage=task.task_type,
             error_code=f"{task.task_type}_result_unknown",
-            can_retry=False,
+            # 重启结果不明按失败展示，要留重试入口；安装可能已生效，不能直接重装。
+            can_retry=task.task_type == GovernanceTaskType.REBOOT,
         )
 
     if _finalize_task_status(task):
@@ -2963,10 +3641,15 @@ def handle_host_execution_timeout(task_id: int, target_id: int) -> None:
                 "updated_at",
             ]
         )
+        timeout_task_type = task.task_type
 
+    if timeout_task_type == GovernanceTaskType.INSTALL:
+        cancel_windows_host_jobs(task_id, target_id, install=True)
+    elif timeout_task_type == GovernanceTaskType.ASSESS:
+        cancel_windows_host_jobs(task_id, target_id, scan=True)
     if should_reconcile:
         reconcile_governance_host.apply_async(args=[task_id, target_id])
-    _finalize_task_status(task)
+    finalize_governance_task(task.id)
 
 
 def _finalize_task_status(task: GovernanceTask) -> bool:
@@ -3050,6 +3733,14 @@ def is_chain_overdue(task: GovernanceTask, now=None) -> bool:
 def _schedule_auto_reboot(install_task: GovernanceTask) -> None:
     """install 任务开启自动重启时，为安装成功的主机创建 reboot 任务。"""
     if is_chain_overdue(install_task):
+        reason = "治理链路已超过时限，未自动重启。请手动重启后再验证。"
+        install_task.host_results.filter(stage="pending_reboot").exclude(
+            error_code="reboot_requirement_unknown",
+        ).update(
+            error_code="chain_overdue",
+            reason=reason,
+            updated_at=timezone.now(),
+        )
         logger.warning(
             "[auto_reboot] install_task=%s 治理链路已超期，不再创建新的自动重启任务",
             install_task.id,
@@ -3060,6 +3751,18 @@ def _schedule_auto_reboot(install_task: GovernanceTask) -> None:
         for h in install_task.host_results.filter(stage="pending_reboot").exclude(
             error_code="reboot_requirement_unknown",
         )
+    ]
+    # 这台主机已经有未结束的重启时，不再另建一次。
+    successful_target_ids = [
+        target_id
+        for target_id in successful_target_ids
+        if not GovernanceTaskHost.objects.filter(
+            target_id=target_id,
+            task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
+            task__task_type=GovernanceTaskType.REBOOT,
+        )
+        .exclude(stage__in=("completed", "failed", "cancelled", "reboot_failed", "pending_confirmation"))
+        .exists()
     ]
     if not successful_target_ids:
         return
@@ -3244,6 +3947,24 @@ def run_governance_host(task: GovernanceTask, target_id: int) -> None:
             host.stage,
         )
         return
+    from apps.patch_mgmt.tasks import host_execution_blocked
+
+    if host_execution_blocked(task, target_id):
+        GovernanceTaskHost.objects.filter(pk=host.pk, stage=running_stage, execution_token=host.execution_token).update(
+            stage="waiting",
+            stage_color="default",
+            started_at=None,
+            stage_started_at=None,
+            stage_deadline_at=None,
+            execution_token="",
+            updated_at=timezone.now(),
+        )
+        logger.info(
+            "[run_governance_host] 领取后发现主机忙，退回等待 task_id=%s target_id=%s",
+            task.id,
+            target_id,
+        )
+        return
 
     from apps.patch_mgmt.config import get_stage_timeout
 
@@ -3268,6 +3989,11 @@ def run_governance_host(task: GovernanceTask, target_id: int) -> None:
                         requirement__patch_id__in=selected_patch_ids,
                         status=RequirementAssessmentStatus.MISSING,
                     ).values_list("requirement__patch_id", flat=True)
+                )
+                from apps.patch_mgmt.services.requirement_decision import remediable_unknown_pairs
+
+                remediable_patch_ids.update(
+                    patch_id for host_id, patch_id in remediable_unknown_pairs({target_id: binding}, selected_patch_ids) if host_id == target_id
                 )
             if not selected_patch_ids or remediable_patch_ids != set(selected_patch_ids):
                 _record_host_result(
@@ -3339,22 +4065,3 @@ def run_governance_task(task: GovernanceTask) -> None:
         task.id,
         task.status,
     )
-
-
-def _check_host_reachable(target: PatchTarget) -> bool:
-    """快速 TCP 端口探测，判断主机是否可达（不认证）。"""
-    import socket
-
-    if target.os_type == OSType.WINDOWS:
-        port = target.winrm_port or 5985
-    else:
-        port = target.ssh_port or 22
-
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(5)
-        s.connect((target.ip, port))
-        s.close()
-        return True
-    except Exception:
-        return False

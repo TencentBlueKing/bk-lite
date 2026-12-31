@@ -2141,8 +2141,13 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @action(methods=["get"], detail=False, url_path=r"model_inst_count")
     @HasPermission("asset_info-View")
     def model_inst_count(self, request):
-        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request, model_id="")
-        result = InstanceManage.model_inst_count(permissions_map=permissions_map, creator=request.user.username)
+        count_permission = CmdbRulesFormatUtil.format_user_instance_count_permissions(request)
+        result = InstanceManage.model_inst_count(
+            permissions_map=count_permission.permissions_map,
+            creator=request.user.username,
+            permission_by_model=count_permission.permission_by_model,
+            fallback_permissions_map=count_permission.fallback_permissions_map,
+        )
         return WebUtils.response_success(result)
 
     @action(methods=["GET"], detail=False)

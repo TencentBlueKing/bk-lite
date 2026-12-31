@@ -1,3 +1,5 @@
+import pytest
+
 from apps.cmdb.constants.constants import CollectDriverTypes
 from apps.cmdb.services.collect_credential_pool_service import CollectCredentialPoolService
 from apps.cmdb.services.scan_shot import ScanShot, build_scan_collect_headers, join_ip_ranges
@@ -55,3 +57,61 @@ def test_scan_shot_allows_more_than_three_credentials():
     assert "cmdbcredential_0_password" in headers
     assert "cmdbcredential_3_password" in headers
     assert headers["cmdbcredential_0_password"] == "p1"
+
+
+def _network_scan_ranges(range_count):
+    ranges = []
+    for index in range(range_count):
+        third = index % 256
+        second = index // 256
+        ranges.append({"begin": f"10.{second}.{third}.1", "end": f"10.{second}.{third}.10"})
+    return ranges
+
+
+def _network_shot(range_count, shot_id=35):
+    return ScanShot(
+        id=shot_id,
+        model_id="network",
+        driver_type=CollectDriverTypes.PROTOCOL,
+        ip_range=join_ip_ranges(_network_scan_ranges(range_count)),
+        instances=[],
+        credential=[{"version": "v2c", "community": "public", "snmp_port": 161}],
+        timeout=30,
+        params={"has_network_topo": False},
+        access_point=[{"id": "node-1", "ip": "192.0.2.10"}],
+    )
+
+
+def _physical_server_shot(range_count, shot_id=35):
+    return ScanShot(
+        id=shot_id,
+        model_id="physcial_server",
+        driver_type=CollectDriverTypes.PROTOCOL,
+        ip_range=join_ip_ranges(_network_scan_ranges(range_count)),
+        instances=[],
+        credential=[{"username": "admin", "password": "secret", "port": 623}],
+        timeout=30,
+        params={"has_network_topo": False},
+        access_point=[{"id": "node-1", "ip": "192.0.2.10"}],
+    )
+
+
+@pytest.mark.unit
+def test_large_network_scan_keeps_inline_hosts_even_when_collect_task_id_collides():
+    shot = _network_shot(300, shot_id=35)
+    headers = build_scan_collect_headers(shot)
+
+    assert "cmdbquery_task_hosts" not in headers
+    assert headers["cmdbhosts"] == shot.ip_range
+    assert headers["cmdbhosts"].count(",") == 299
+    assert headers["cmdbcollect_task_id"] == "35"
+
+
+@pytest.mark.unit
+def test_large_physical_server_scan_keeps_inline_hosts():
+    shot = _physical_server_shot(300, shot_id=35)
+    headers = build_scan_collect_headers(shot)
+
+    assert "cmdbquery_task_hosts" not in headers
+    assert headers["cmdbhosts"] == shot.ip_range
+    assert headers["cmdbcollect_task_id"] == "35"

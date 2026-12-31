@@ -43,9 +43,9 @@ A run is one agent conversation, including its later turns and any summary of it
 
 ## Where it lives
 
-By default the log is a working artifact, not committed. Keep it at `decisions.tsv` in the work dir, or `.audit/<task-slug>.tsv` when several efforts run at once, and leave it out of git.
+By default the log is a working artifact, not committed. Keep it in a task-specific OS temporary directory or a user-approved location outside the repository, and leave it out of git. Only a necessary, explicitly requested review record belongs under `docs/reviews/<topic>/`.
 
-Commit it only when the work is ambitious enough that a reviewer needs the trail to trust the result.
+Commit it only when the user authorized that delivery and a reviewer needs the retained trail to assess the result.
 
 ## Rules
 

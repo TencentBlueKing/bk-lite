@@ -88,3 +88,49 @@ def test_complete_alert_file_is_aggregated_beyond_preview(workspace, mocker):
     )
     aggregate = json.loads(python_execute_direct.invoke({"code": code}, config=config))
     assert aggregate == {"count": 203, "metrics": {"cpu": 100, "memory": 103}, "last_id": "202"}
+
+
+def _gateway_page(rows, limit):
+    from apps.opspilot.metis.llm.common.tool_failure import attach_coverage
+
+    body = {"result": True, "data": {"items": rows, "limit": limit}}
+    return json.dumps(attach_coverage({"success": True, "data": {"status": 200, "body": body}}))
+
+
+def test_python_merges_saved_and_inline_pages_without_replaying_a_page(workspace):
+    from apps.opspilot.metis.llm.tools.python.executor import python_execute_direct
+
+    work = Workspace(workspace)
+    big = _gateway_page([{"key": "A", "note": "x" * 5300}, {"key": "B"}], 2)
+    small = _gateway_page([{"key": "B"}, {"key": "C"}], 3)
+    preview = work.offload("big", big, 1000, query=True)
+    inline = work.offload("small", small, 1000, query=True)
+    assert "query_rows" in preview and "big" in preview and len(preview) < 1300
+    assert json.loads(inline)["coverage"]["page_ref"] == "small"
+    assert json.loads(inline)["data"] == json.loads(small)["data"]
+    assert len(workspace.files()) == 2
+    assert workspace.read_workspace_file(work.result_path("big")) == big.encode()
+    assert workspace.read_workspace_file(work.result_path("small")) == small.encode()
+    config = {"configurable": {"python_sandbox": workspace}}
+    code = "keys = [r['key'] for r in query_rows('big', 'small', 'big')]\nprint(len(keys), len(set(keys)), keys[-1])"
+    assert python_execute_direct.invoke({"code": code}, config=config) == "4 3 C"
+
+
+def test_inline_query_remains_available_when_page_storage_fails(workspace, mocker):
+    from apps.opspilot.services.python_sandbox.runtime import SandboxUnavailable
+
+    work = Workspace(workspace)
+    raw = _gateway_page([{"key": "A"}], 2)
+    write = mocker.patch.object(workspace, "write_workspace_file", side_effect=SandboxUnavailable("offline"))
+    assert work.offload("small", raw, 1000, query=True) == raw
+    write.assert_called_once()
+    assert work.result_path("small") is None
+
+
+def test_saved_page_preview_shows_original_record_fields_not_just_index(workspace):
+    work = Workspace(workspace)
+    page = _gateway_page([{"a": i, "b": 2, "unit": "cm", "detail": "Y" * 320} for i in range(40)], 80)
+    preview = work.offload("reports", page, 1000, query=True)
+    assert '"unit": "cm"' in preview
+    assert len(preview) < 1200
+    assert workspace.read_workspace_file(work.result_path("reports")) == page.encode()

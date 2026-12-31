@@ -99,7 +99,7 @@
 [[processors.enum]]
     namepass = ["snmp"]
     [processors.enum.tagpass]
-        brand = ["cisco_waas"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "tfo_load_status"
         dest = "tfo_load_ok"

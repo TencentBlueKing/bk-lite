@@ -1,7 +1,6 @@
 # 配置采集测试验收降级
 
 - 最近更新：2026-12-23
-- 当前规格：`specs/changes/cmdb-collection-test-closed-loop/spec.md`
 
 ## 已确认设计决策
 

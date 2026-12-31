@@ -1,5 +1,6 @@
 import type { InputOption, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import { isSelfFetchSceneWidget } from '@/app/ops-analysis/types/sceneWidgetCapability';
+import { catalogOptionDeps } from '@/app/ops-analysis/utils/catalogOptionDeps';
 import { isOptionInputControl } from '@/app/ops-analysis/utils/paramInputConfigUtils';
 import {
   isMultipleSelectInputConfig,
@@ -41,11 +42,18 @@ export const findComponentSwitchParams = getComponentSwitchCandidates;
 export const mergeSavedDataSourceParams = (
   catalog: ParamItem[] | undefined,
   saved: ParamItem[] | undefined,
+  options?: { preferCatalogOptionDeps?: boolean },
 ): ParamItem[] => {
   if (!catalog?.length) return saved ?? [];
   return catalog.map((param) => {
     const override = (saved ?? []).find((item) => item.name === param.name);
-    return override ? { ...param, ...override } : param;
+    if (!override) return param;
+    const merged = { ...param, ...override };
+    if (!options?.preferCatalogOptionDeps) return merged;
+    return {
+      ...merged,
+      inputConfig: catalogOptionDeps(param.inputConfig, override.inputConfig ?? param.inputConfig),
+    };
   });
 };
 
@@ -54,9 +62,10 @@ export const readSourceSwitchParam = (
   chartType: string | undefined,
   catalog: ParamItem[] | undefined,
   saved: ParamItem[] | undefined,
+  options?: { preferCatalogOptionDeps?: boolean },
 ): ParamItem | undefined => {
   if (!supportsComponentSwitch(chartType)) return undefined;
-  return findComponentSwitchParams(mergeSavedDataSourceParams(catalog, saved))[0];
+  return findComponentSwitchParams(mergeSavedDataSourceParams(catalog, saved, options))[0];
 };
 
 export type ComponentSwitchValidationError = 'multipleComponentSwitchParams';
@@ -80,15 +89,28 @@ export const validateComponentSwitchParams = (
 
 export const validateComponentParamSwitch = validateComponentSwitchParams;
 
+const optionValueKey = (value: string | number) => String(value);
+
+const matchedOptionValue = (
+  value: string | number,
+  options: InputOption[],
+): string | number | null => {
+  const key = optionValueKey(value);
+  const exact = options.find((option) => getTypedValueKey(option.value) === getTypedValueKey(value));
+  if (exact) return exact.value;
+  const legacy = options.find((option) =>
+    (option.legacyIds || []).some((item) => optionValueKey(item) === key),
+  );
+  return legacy ? legacy.value : null;
+};
+
 export const reconcileComponentSwitchValue = (
   value: ParamItem['value'] | undefined,
   options?: InputOption[],
 ): ParamItem['value'] | undefined => {
   if (!options || options.length === 0) return value;
   if (typeof value !== 'string' && typeof value !== 'number') return null;
-  return options.some((option) => getTypedValueKey(option.value) === getTypedValueKey(value))
-    ? value
-    : null;
+  return matchedOptionValue(value, options);
 };
 
 /**
@@ -114,14 +136,14 @@ export const reconcileComponentParamValue = (
 ): ParamItem['value'] | undefined => {
   if (options == null || options.length === 0) return value;
   if (Array.isArray(value)) {
-    const optionKeys = new Set(
-      options.map((option) => getTypedValueKey(option.value)),
-    );
-    return value.filter(
-      (item): item is string | number =>
-        (typeof item === 'string' || typeof item === 'number')
-        && optionKeys.has(getTypedValueKey(item)),
-    );
+    const kept: Array<string | number> = [];
+    value.forEach((item) => {
+      if (typeof item !== 'string' && typeof item !== 'number') return;
+      const matched = matchedOptionValue(item, options);
+      if (matched == null || kept.some((existing) => getTypedValueKey(existing) === getTypedValueKey(matched))) return;
+      kept.push(matched);
+    });
+    return kept;
   }
   return reconcileComponentSwitchValue(value, options);
 };

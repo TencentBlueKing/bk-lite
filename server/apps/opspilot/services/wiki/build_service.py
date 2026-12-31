@@ -16,7 +16,8 @@ from django.db import transaction
 from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
-from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory, resolve_gateway_temperature
+from apps.opspilot.metis.llm.common.internal_output import require_complete
+from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.models import BuildRecord, KnowledgePage, LLMModel, PageEvidence, PageVersion, WikiKnowledgeBase
 from apps.opspilot.services.llm_context_budget import derive_llm_working_budget, window_tokens_for_model_id, working_budget_for_model
@@ -49,7 +50,6 @@ def _material_window_limits(llm_model_id):
 
 _DERIVED_SYSTEM_PAGE_TYPES = frozenset({"index", "overview", "log"})
 _PARSE_ERROR_PREVIEW_CHARS = 400
-_WIKI_LLM_TEMPERATURE = 0.0
 _GENERATE_OUTPUT_MAX_ATTEMPTS = 2
 _RETRYABLE_BUILD_OUTPUT_MARKERS = (
     "build_output_invalid_json",
@@ -57,6 +57,7 @@ _RETRYABLE_BUILD_OUTPUT_MARKERS = (
     "build_output_empty_pages",
     "build_output_invalid_page",
     "build_output_empty_llm",
+    "build_output_incomplete_llm",
 )
 _THINK_BLOCK_RE = re.compile(
     r"<(?:think|thinking|reason|reasoning)\b[^>]*>[\s\S]*?</(?:think|thinking|reason|reasoning)>",
@@ -173,11 +174,6 @@ def _log_wiki_llm_invoke(stage, request, result, output_reserve):
     )
 
 
-def _wiki_llm_temperature(model_name, vendor_type=""):
-    """Wiki 默认 temperature=0；固定值模型省略该参数。"""
-    return resolve_gateway_temperature(model_name, _WIKI_LLM_TEMPERATURE, vendor_type)
-
-
 def _invoke_llm(
     llm_model_id,
     prompt,
@@ -186,6 +182,8 @@ def _invoke_llm(
     stage="wiki_llm",
     output_reserve=1500,
     force_json=False,
+    response_format=None,
+    system="",
 ):
     """Invoke one isolated LLM call and account for it when a budget is supplied.
 
@@ -200,13 +198,17 @@ def _invoke_llm(
         llm = LLMModel.objects.select_related("vendor").get(id=llm_model_id)
         derived = working_budget_for_model(llm, scene_output_default=output_reserve)
         output_reserve = derived.output_reserve_tokens
+        protocol_type = getattr(llm, "protocol_type", None) or "openai"
+        budget_input = system + prompt
+        if response_format and protocol_type == "openai":
+            budget_input += json.dumps(response_format, ensure_ascii=False)
         if budget is not None:
             reservation = budget.ensure_call(
                 stage,
-                prompt,
+                budget_input,
                 output_reserve=output_reserve,
             )
-        elif estimate_tokens(prompt) > derived.input_working_tokens:
+        elif estimate_tokens(budget_input) > derived.input_working_tokens:
             raise WikiBudgetExceeded(
                 "wiki_llm_context_window_exceeded",
                 "单次 Wiki LLM 输入输出超过系统安全上下文上限",
@@ -219,7 +221,6 @@ def _invoke_llm(
         vendor_type = ""
         if getattr(llm, "vendor_id", None):
             vendor_type = str(getattr(llm.vendor, "vendor_type", "") or "")
-        protocol_type = getattr(llm, "protocol_type", None) or "openai"
         extra_config = {
             "timeout": _wiki_llm_timeout(),
             "input_working_tokens": derived.input_working_tokens,
@@ -227,28 +228,24 @@ def _invoke_llm(
             "show_think": False,
             "suppress_default_thinking": True,
         }
-        # OpenAI 兼容协议可请求 json_object；网关不支持时由 factory 自动降级。
-        if force_json and protocol_type == "openai":
-            extra_config["response_format"] = {"type": "json_object"}
+        if (response_format or force_json) and protocol_type == "openai":
+            extra_config["response_format"] = response_format or {"type": "json_object"}
         request = BasicLLMRequest(
             openai_api_base=llm.openai_api_base,
             skip_ssl_verify=vendor_skips_ssl_verify(llm),
             openai_api_key=llm.openai_api_key,
             model=llm.model_name,
-            temperature=_wiki_llm_temperature(llm.model_name, vendor_type),
             user_message=prompt,
             max_output_tokens=output_reserve,
             protocol_type=protocol_type,
             vendor_type=vendor_type,
             extra_config=extra_config,
         )
-        result = LLMClientFactory.invoke_isolated(
-            request,
-            [{"role": "user", "content": prompt}],
-        )
-        if not isinstance(result, str):
-            result = "" if result is None else str(result)
-        result = result.strip()
+        messages = [{"role": "user", "content": prompt}]
+        if system:
+            messages.insert(0, {"role": "system", "content": system})
+        result = LLMClientFactory.invoke_isolated(request, messages)
+        result = result.strip() if isinstance(result, str) else ""
         _log_wiki_llm_invoke(stage, request, result, output_reserve)
         if budget is not None:
             budget.record_call(
@@ -265,6 +262,12 @@ def _invoke_llm(
                     f"prompt_tokens={usage.get('prompt_tokens') or usage.get('input_tokens') or 0} "
                     f"completion_tokens={usage.get('completion_tokens') or usage.get('output_tokens') or 0}"
                 )
+        try:
+            require_complete((request.extra_config or {}).get("_isolated_finish_reason"))
+        except ValueError as exc:
+            if budget is None:
+                return ""
+            raise BuildOutputInvalid(f"build_output_incomplete_llm: stage={stage}") from exc
         return result
     except (WikiBudgetExceeded, BuildOutputInvalid):
         raise
@@ -445,7 +448,7 @@ def _generation_page_contract(structure_revision, source_metadata=None):
 def _normalize_text_list(value, limit):
     if not isinstance(value, list):
         return []
-    return list(dict.fromkeys(str(item).strip() for item in value if str(item).strip()))[:limit]
+    return list(dict.fromkeys(item.strip() for item in value if isinstance(item, str) and item.strip()))[:limit]
 
 
 def _ground_page_aliases(page, *, extra_keep=None):
@@ -1051,9 +1054,7 @@ def generate_material_pages_with_budget(
     mapped = None
     source_for_prompt = source
     if estimate_tokens(source) > final_source_limit:
-        mapped, chunk_count = _map_material(
-            source, llm_model_id, budget=budget, primary=primary, map_output=map_output, skipped=skipped
-        )
+        mapped, chunk_count = _map_material(source, llm_model_id, budget=budget, primary=primary, map_output=map_output, skipped=skipped)
         if mapped:
             mapped = _compact_mapped_outputs(
                 mapped,
@@ -1064,9 +1065,7 @@ def generate_material_pages_with_budget(
             )
         if not mapped:
             return _finish(
-                _finalize_material_pages(
-                    [], kb=kb, structure_revision=structure_revision, source_metadata=source_metadata, source_text=source
-                )
+                _finalize_material_pages([], kb=kb, structure_revision=structure_revision, source_metadata=source_metadata, source_text=source)
             )
         source_for_prompt = _format_reduce_items(mapped)
 
@@ -1192,9 +1191,13 @@ def _parse_pages(
     if not isinstance(data, dict) or not isinstance(data.get("pages"), list):
         return invalid("missing_pages", f"JSON 缺少 pages 数组, output_chars={len(original)}")
     pages = data["pages"]
-    valid_pages = [p for p in pages if isinstance(p, dict) and p.get("title")]
+    valid_pages = [
+        page
+        for page in pages
+        if isinstance(page, dict) and isinstance(page.get("title"), str) and page["title"].strip() and isinstance(page.get("body", ""), str)
+    ]
     if strict and pages and not valid_pages:
-        raise BuildOutputInvalid("build_output_invalid_json: pages 中没有包含有效 title 的知识页面")
+        raise BuildOutputInvalid("build_output_invalid_json: pages 中没有包含有效标题和正文格式的知识页面")
     return valid_pages
 
 

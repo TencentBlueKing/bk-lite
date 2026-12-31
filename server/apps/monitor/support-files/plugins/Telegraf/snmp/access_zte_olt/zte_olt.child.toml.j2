@@ -103,7 +103,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["zte_olt"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 内存：usage 为 0（无此属性）或超出 0~100 时丢弃整行；容量 MB → 字节输出 total。----
 [[processors.starlark]]
@@ -119,7 +119,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["zte_olt"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 温度：0（无效）或超出 -40~150 ℃ 时丢弃。----
 [[processors.starlark]]
@@ -132,7 +132,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["zte_olt"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 风扇：OnlineStatus offline(2 不在位)→1 保留行；OperStatus up(1)→1、down(2)→2；OnlineStatus/OperStatus unknown(3)→3；转速为负时去掉转速。----
 [[processors.starlark]]
@@ -157,7 +157,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["zte_olt"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 电源：normal(1)→1(正常)，overVoltage(2)/underVoltage(3)/off(4)→2(异常)；其它值丢弃。----
 [[processors.starlark]]
@@ -173,4 +173,4 @@ def apply(metric):
     return None
 '''
     [processors.starlark.tagpass]
-        brand = ["zte_olt"]
+        instance_id = ["{{ instance_id }}"]

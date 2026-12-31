@@ -100,38 +100,148 @@ const readAssetIp = (item: TableDataItem) => {
   return text;
 };
 
+const REDISPATCH_FILTER_FIELDS = [
+  'ifdescr_include',
+  'iftype_include',
+  'ifdescr_exclude',
+  'iftype_exclude'
+] as const;
+
+type RedispatchFilterMap = Partial<Record<(typeof REDISPATCH_FILTER_FIELDS)[number], string[]>>;
+
+interface RedispatchPreviewConfig {
+  config_id?: string;
+  config_type?: string;
+  hand_edited?: boolean;
+  content_changed?: boolean;
+  error_type?: string;
+  interface_filters?: {
+    current?: RedispatchFilterMap;
+    next?: RedispatchFilterMap;
+    changed?: boolean;
+  };
+}
+
+interface RedispatchPreviewInstance {
+  instance_id?: string;
+  plugin_name?: string;
+  reason?: string;
+  configs?: RedispatchPreviewConfig[];
+}
+
+interface RedispatchPreviewResult {
+  instances?: RedispatchPreviewInstance[];
+}
+
+const formatRedispatchFilters = (
+  filters: RedispatchFilterMap | undefined,
+  t: (id: string, defaultMessage?: string) => string
+) => {
+  const lines = REDISPATCH_FILTER_FIELDS.flatMap((field) => {
+    const values = filters?.[field] || [];
+    if (!values.length) return [];
+    return [`${t(`monitor.integrations.filterMutexFields.${field}`)}: ${values.join(', ')}`];
+  });
+  return lines.length ? lines : [t('monitor.integrations.redispatchCollectConfigFilterAll')];
+};
+
 const RedispatchConfirmContent = ({
   rows,
   tip,
-  countText
+  countText,
+  preview,
+  previewError
 }: {
   rows: { id: string; name: string; ip: string }[];
   tip: string;
   countText: string;
+  preview?: RedispatchPreviewResult | null;
+  previewError?: string;
 }) => {
+  const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const start = (page - 1) * REDISPATCH_CONFIRM_PAGE_SIZE;
   const pageRows = rows.slice(start, start + REDISPATCH_CONFIRM_PAGE_SIZE);
+  const previewByInstance = new Map<string, RedispatchPreviewInstance[]>();
+  for (const item of preview?.instances || []) {
+    const key = String(item.instance_id || '');
+    const current = previewByInstance.get(key) || [];
+    current.push(item);
+    previewByInstance.set(key, current);
+  }
   return (
     <div className="space-y-3">
       <div className="leading-6 text-[var(--color-text-2)]">{tip}</div>
       <div className="text-sm font-medium text-[var(--color-text-1)]">{countText}</div>
+      {previewError ? (
+        <div className="text-sm text-[var(--color-text-2)]">{previewError}</div>
+      ) : null}
       <div className="overflow-hidden rounded border border-[var(--color-border-1)]">
-        {pageRows.map((row) => (
-          <div
-            key={row.id}
-            className="flex items-center justify-between gap-3 border-b border-[var(--color-border-1)] px-3 py-2 last:border-b-0"
-          >
-            <span className="min-w-0 truncate text-sm text-[var(--color-text-1)]">
-              {row.name}
-            </span>
-            {row.ip ? (
-              <span className="shrink-0 font-mono text-xs text-[var(--color-text-3)]">
-                {row.ip}
-              </span>
-            ) : null}
-          </div>
-        ))}
+        {pageRows.map((row) => {
+          const previewItems = previewByInstance.get(row.id) || [];
+          return (
+            <div
+              key={row.id}
+              className="space-y-2 border-b border-[var(--color-border-1)] px-3 py-2 last:border-b-0"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span className="min-w-0 truncate text-sm text-[var(--color-text-1)]">
+                  {row.name}
+                </span>
+                {row.ip ? (
+                  <span className="shrink-0 font-mono text-xs text-[var(--color-text-3)]">
+                    {row.ip}
+                  </span>
+                ) : null}
+              </div>
+              {previewItems.map((previewItem) => (
+                <div key={`${row.id}-${previewItem.plugin_name || 'plugin'}`} className="space-y-1">
+                  {previewItem.reason === 'unauthorized' ? (
+                    <div className="text-xs text-[var(--color-text-3)]">
+                      {t('monitor.integrations.redispatchCollectConfigUnauthorized')}
+                    </div>
+                  ) : null}
+                  {(previewItem.configs || []).map((config) => {
+                    const currentFilters = formatRedispatchFilters(config.interface_filters?.current, t);
+                    const nextFilters = formatRedispatchFilters(config.interface_filters?.next, t);
+                    return (
+                      <div key={config.config_id || config.config_type} className="space-y-1 text-xs text-[var(--color-text-2)]">
+                        {config.error_type ? (
+                          <div>{t('monitor.integrations.redispatchCollectConfigPreviewFailed')}</div>
+                        ) : (
+                          <>
+                            <div>
+                              {config.content_changed
+                                ? t('monitor.integrations.redispatchCollectConfigContentChanged')
+                                : t('monitor.integrations.redispatchCollectConfigContentUnchanged')}
+                              {config.hand_edited
+                                ? ` · ${t('monitor.integrations.redispatchCollectConfigHandEdited')}`
+                                : ''}
+                            </div>
+                            {config.interface_filters?.changed ? (
+                              <>
+                                <div>
+                                  {t('monitor.integrations.redispatchCollectConfigFilterCurrent')}: {currentFilters.join('；')}
+                                </div>
+                                <div>
+                                  {t('monitor.integrations.redispatchCollectConfigFilterNext')}: {nextFilters.join('；')}
+                                </div>
+                              </>
+                            ) : (
+                              <div>
+                                {t('monitor.integrations.redispatchCollectConfigFilterKeep')}: {currentFilters.join('；')}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          );
+        })}
       </div>
       {rows.length > REDISPATCH_CONFIRM_PAGE_SIZE ? (
         <div className="flex justify-end">
@@ -172,6 +282,7 @@ const Asset = () => {
     reassignCollectorNode,
     unbindMonitorPlugin,
     getInstanceListByPrimaryObject,
+    previewCollectTemplateConfigs,
     updateCollectTemplateConfigs
   } = useIntegrationApi();
   const { getInstanceQueryParams, getInstanceChainStatus } = useViewApi();
@@ -1407,7 +1518,7 @@ const Asset = () => {
     }
   };
 
-  const confirmRedispatchCollectConfigs = (instanceIds: React.Key[]) => {
+  const confirmRedispatchCollectConfigs = async (instanceIds: React.Key[]) => {
     const rows = tableData
       .filter((item) => instanceIds.includes(item.instance_id as React.Key))
       .map((item) => ({
@@ -1415,9 +1526,22 @@ const Asset = () => {
         name: String(item.instance_name || item.instance_id || '--'),
         ip: readAssetIp(item)
       }));
+    let preview: RedispatchPreviewResult | null = null;
+    let previewError = '';
+    setUpdatingKeys(instanceIds);
+    try {
+      preview = (await previewCollectTemplateConfigs({
+        instance_ids: instanceIds
+      })) as RedispatchPreviewResult;
+    } catch {
+      previewError = t('monitor.integrations.redispatchCollectConfigPreviewFailed');
+    } finally {
+      setUpdatingKeys([]);
+    }
     modal.confirm({
       title: t('monitor.integrations.redispatchCollectConfigConfirmTitle'),
-      width: 520,
+      width: 640,
+      styles: { body: { maxHeight: 'calc(100vh - 240px)', overflowY: 'auto' } },
       content: (
         <RedispatchConfirmContent
           rows={rows}
@@ -1425,6 +1549,8 @@ const Asset = () => {
           countText={t('monitor.integrations.redispatchCollectConfigCount', '', {
             count: rows.length
           })}
+          preview={preview}
+          previewError={previewError}
         />
       ),
       centered: true,

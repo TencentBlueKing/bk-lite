@@ -140,7 +140,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["mikrotik"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 健康标量：温度/电压 ÷10；电源 true(1)→1 正常、false(0)→2 异常；风扇 RPM 拆为带 fan 维度的 device_fan。----
 [[processors.starlark]]
@@ -190,4 +190,4 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["mikrotik"]
+        instance_id = ["{{ instance_id }}"]

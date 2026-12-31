@@ -1179,3 +1179,176 @@ def test_allowed_share_query_keys_exclude_overlay_when_canvas_has_no_topology(da
 
     allowed = allowed_share_query_keys(dashboard=dashboard, data_source_id=cmdb.id)
     assert allowed.isdisjoint(NETWORK_STATUS_TOPOLOGY_OVERLAY_QUERY_KEYS)
+
+
+def _legacy_metric_query_params():
+    return [
+        {"name": "metric_id", "filterType": "params", "value": ["507"]},
+        {"name": "time_range", "type": "timeRange", "filterType": "params", "value": 1440},
+    ]
+
+
+@pytest.mark.django_db
+def test_share_query_allows_migrated_time_for_unsaved_legacy_metric_query(dashboard):
+    """未重存旧图快照只有 time_range，分享查询仍要放行前端迁移后的 time。"""
+    from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
+    from apps.operation_analysis.services.share_service import filter_share_query_params
+
+    datasource = DataSourceAPIModel.objects.create(
+        name=f"share-metric-legacy-{uuid.uuid4()}",
+        rest_api="monitor/query_monitor_metric",
+        groups=[1],
+        params=[
+            {"name": "metric_id", "filterType": "params", "value": []},
+            {"name": "time", "type": "timeRange", "filterType": "filter", "value": 360, "required": True},
+        ],
+        created_by="alice",
+        updated_by="alice",
+    )
+    dashboard.view_sets = [
+        {
+            "valueConfig": {
+                "chartType": "line",
+                "dataSource": datasource.id,
+                "dataSourceParams": _legacy_metric_query_params(),
+            }
+        }
+    ]
+    dashboard.save(update_fields=["view_sets"])
+
+    filtered = filter_share_query_params(
+        dashboard=dashboard,
+        data_source_id=datasource.id,
+        request_data={"metric_id": ["507"], "time": 1440},
+    )
+    assert filtered == {"metric_id": ["507"], "time": 1440}
+
+    legacy = filter_share_query_params(
+        dashboard=dashboard,
+        data_source_id=datasource.id,
+        request_data={"metric_id": ["507"], "time_range": 1440},
+    )
+    assert legacy == {"metric_id": ["507"], "time_range": 1440}
+
+
+@pytest.mark.django_db
+def test_share_query_allows_migrated_time_for_unsaved_legacy_composed_metric_query(dashboard):
+    """组合图 sources 里的未重存旧快照同样放行迁移后的 time。"""
+    from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
+    from apps.operation_analysis.services.share_service import filter_share_query_params
+
+    datasource = DataSourceAPIModel.objects.create(
+        name=f"share-metric-composed-{uuid.uuid4()}",
+        rest_api="monitor/query_monitor_metric",
+        groups=[1],
+        params=[
+            {"name": "metric_id", "filterType": "params", "value": []},
+            {"name": "time", "type": "timeRange", "filterType": "filter", "value": 360, "required": True},
+        ],
+        created_by="alice",
+        updated_by="alice",
+    )
+    dashboard.view_sets = [
+        {
+            "valueConfig": {
+                "chartType": "composedLineBar",
+                "sources": [
+                    {
+                        "chartType": "line",
+                        "dataSource": datasource.id,
+                        "dataSourceParams": _legacy_metric_query_params(),
+                    }
+                ],
+            }
+        }
+    ]
+    dashboard.save(update_fields=["view_sets"])
+
+    filtered = filter_share_query_params(
+        dashboard=dashboard,
+        data_source_id=datasource.id,
+        request_data={"metric_id": ["507"], "time": 1440},
+    )
+    assert filtered == {"metric_id": ["507"], "time": 1440}
+
+    legacy = filter_share_query_params(
+        dashboard=dashboard,
+        data_source_id=datasource.id,
+        request_data={"metric_id": ["507"], "time_range": 1440},
+    )
+    assert legacy == {"metric_id": ["507"], "time_range": 1440}
+
+
+@pytest.mark.django_db
+def test_share_query_rejects_undeclared_params_on_legacy_metric_query(dashboard):
+    from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
+    from apps.operation_analysis.services.share_service import ShareQueryParamsDenied, filter_share_query_params
+
+    datasource = DataSourceAPIModel.objects.create(
+        name=f"share-metric-illegal-{uuid.uuid4()}",
+        rest_api="monitor/query_monitor_metric",
+        groups=[1],
+        params=[
+            {"name": "metric_id", "filterType": "params", "value": []},
+            {"name": "time", "type": "timeRange", "filterType": "filter", "value": 360, "required": True},
+        ],
+        created_by="alice",
+        updated_by="alice",
+    )
+    dashboard.view_sets = [
+        {
+            "valueConfig": {
+                "chartType": "line",
+                "dataSource": datasource.id,
+                "dataSourceParams": _legacy_metric_query_params(),
+            }
+        }
+    ]
+    dashboard.save(update_fields=["view_sets"])
+
+    with pytest.raises(ShareQueryParamsDenied, match="unexpected"):
+        filter_share_query_params(
+            dashboard=dashboard,
+            data_source_id=datasource.id,
+            request_data={"metric_id": ["507"], "time": 1440, "unexpected": 1},
+        )
+
+
+@pytest.mark.django_db
+def test_share_query_does_not_alias_time_for_other_legacy_time_range_sources(dashboard):
+    """其他仍声明 time_range 的数据源，分享白名单不额外放行 time。"""
+    from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
+    from apps.operation_analysis.services.share_service import ShareQueryParamsDenied, filter_share_query_params
+
+    datasource = DataSourceAPIModel.objects.create(
+        name=f"share-alert-legacy-{uuid.uuid4()}",
+        rest_api="monitor/query_monitor_alerts",
+        groups=[1],
+        params=[{"name": "time_range", "type": "timeRange", "filterType": "params", "value": 10080}],
+        created_by="alice",
+        updated_by="alice",
+    )
+    dashboard.view_sets = [
+        {
+            "valueConfig": {
+                "chartType": "table",
+                "dataSource": datasource.id,
+                "dataSourceParams": [{"name": "time_range", "type": "timeRange", "filterType": "params", "value": 10080}],
+            }
+        }
+    ]
+    dashboard.save(update_fields=["view_sets"])
+
+    filtered = filter_share_query_params(
+        dashboard=dashboard,
+        data_source_id=datasource.id,
+        request_data={"time_range": 10080},
+    )
+    assert filtered == {"time_range": 10080}
+
+    with pytest.raises(ShareQueryParamsDenied, match="time"):
+        filter_share_query_params(
+            dashboard=dashboard,
+            data_source_id=datasource.id,
+            request_data={"time": 10080},
+        )

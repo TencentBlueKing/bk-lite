@@ -3,6 +3,7 @@
 from functools import partial
 
 from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
+from apps.core.operation_log import OperationAction
 from apps.log.openapi_responses import (
     LogCollectTypeResponseSerializer,
     LogGroupResponseSerializer,
@@ -45,7 +46,6 @@ from apps.log.operation_log import (
     describe_save_k8s_setting,
     describe_update_collect_config,
 )
-from apps.core.operation_log import OperationAction
 
 expose_log_api = partial(openapi_expose, inject="team_list_with_user", permission_app="log")
 
@@ -71,9 +71,9 @@ def openapi_list_groups(page=1, page_size=20, keyword="", *, team=None, user_inf
     schema=LogSearchQuerySerializer,
     response_schema=LogSearchResponseSerializer,
     permission="search-View",
-    summary=f"游标检索日志，窗口最长 1 小时，每页最多 100 条，单次窗口最多读取 10000 条，正文截断（{_ORG_SCOPE}）",
+    summary=f"单组日志按时间降序游标检索或用 distinct_by 按字段跨页去重计数，窗口最长 1 小时，每页最多 100 条，每个窗口最多 10000 条，truncated 标明单条内容是否截断（{_ORG_SCOPE}）",
 )
-def openapi_search_logs(log_group_id, start, end, query="*", limit=20, cursor="", *, team=None, user_info=None):
+def openapi_search_logs(log_group_id, start, end, query="*", limit=20, cursor="", distinct_by="", *, team=None, user_info=None):
     return search_logs(
         team=team,
         log_group_id=log_group_id,
@@ -82,6 +82,7 @@ def openapi_search_logs(log_group_id, start, end, query="*", limit=20, cursor=""
         query=query,
         limit=limit,
         cursor=cursor,
+        distinct_by=distinct_by,
         user_info=user_info,
     )
 

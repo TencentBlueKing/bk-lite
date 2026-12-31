@@ -1,7 +1,7 @@
 # -- coding: utf-8 --
 """PC 发现采集任务的专用校验策略。
 
-契约（见 docs/superpowers/specs/2026-07-22-cmdb-pc-configuration-software-discovery-design.md）：
+契约见 docs/design/product-decisions/cmdb-pc-collection.md。
 - 一个任务一种 OS（windows 固定 WinRM，macos 固定 SSH），创建后 OS 不可修改；
 - Windows 仅接受 5986/HTTPS 或显式 5985/HTTP，认证固定 NTLM；
 - macOS 凭据必须且只能包含密码或私钥之一；

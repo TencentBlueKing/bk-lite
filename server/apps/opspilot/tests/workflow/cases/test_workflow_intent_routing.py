@@ -10,6 +10,8 @@ The LLM call inside IntentClassifierNode is mocked so we control
 which intent is returned; the agent nodes use a fake executor.
 """
 
+import json
+
 import pytest
 
 from apps.opspilot.enum import WorkFlowTaskStatus
@@ -42,6 +44,8 @@ INTENT_TO_AGENT = {
     "essay_adjust_content": "agents-1773990915824",
     "wrong_log_analysis": "agents-1773990933233",
     "ai_log_check": "agents-1773990964763",
+    "默认": "agents-1773992820832",
+    "告警助手": "agents-1773990945330",
 }
 
 
@@ -74,10 +78,9 @@ def _make_engine(workflow, entry_node_id, mocker, forced_intent):
     """Create a ChatFlowEngine with mocked intent classification and fake agent."""
     engine = create_chat_flow_engine(workflow, entry_node_id)
 
-    # Mock the LLM call inside IntentClassifierNode to return our forced intent
     mocker.patch(
-        "apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier.ChatService.invoke_chat",
-        return_value=({"message": forced_intent}, {}, {}),
+        "apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier.LLMClientFactory.invoke_isolated",
+        return_value=json.dumps({"intent": forced_intent}),
     )
 
     # Replace all agent executors with our recording executor
@@ -130,9 +133,9 @@ class TestIntentRoutingPerEntryNode:
     @pytest.mark.parametrize("entry_label,entry_node_id", list(ENTRY_NODES.items()))
     def test_intent_node_receives_user_message(self, intent_workflow, mocker, entry_label, entry_node_id):
         """The intent classifier receives the original user message from any entry."""
-        invoke_chat = mocker.patch(
-            "apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier.ChatService.invoke_chat",
-            return_value=({"message": "generate_script"}, {}, {}),
+        invoke = mocker.patch(
+            "apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier.LLMClientFactory.invoke_isolated",
+            return_value='{"intent":"generate_script"}',
         )
 
         engine = create_chat_flow_engine(intent_workflow, entry_node_id)
@@ -147,10 +150,9 @@ class TestIntentRoutingPerEntryNode:
             }
         )
 
-        # ChatService.invoke_chat should have been called with our message
-        invoke_chat.assert_called_once()
-        call_params = invoke_chat.call_args[0][0]
-        assert call_params["user_message"] == "请生成一个监控脚本", f"entry={entry_label}: intent classifier did not receive the original message"
+        invoke.assert_called_once()
+        data = json.loads(invoke.call_args.args[1][-1]["content"])
+        assert data["input"] == "请生成一个监控脚本"
 
 
 @pytest.mark.django_db(transaction=True)

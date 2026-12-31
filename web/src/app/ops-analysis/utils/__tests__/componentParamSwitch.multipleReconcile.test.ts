@@ -8,6 +8,7 @@ import {
   sanitizeComponentSwitchParams,
 } from '@/app/ops-analysis/utils/componentParamSwitch';
 import { processDataSourceParams } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { coerceValueForMultiple } from '@/app/ops-analysis/utils/stringParamMultipleMigrate';
 import type { InputOption, ParamItem } from '@/app/ops-analysis/types/dataSource';
 
 const OPTIONS: InputOption[] = [
@@ -29,6 +30,9 @@ describe('reconcileComponentParamValue multiple', () => {
   test('标量失效时清空，不自动选中第一项', () => {
     expect(reconcileComponentParamValue('2', OPTIONS)).toBe('2');
     expect(reconcileComponentParamValue('missing', OPTIONS)).toBeNull();
+    expect(reconcileComponentParamValue('9', [{ label: 'CPU', value: 12, legacyIds: [9, 11] }])).toBe(12);
+    expect(reconcileComponentParamValue(['9', '11'], [{ label: 'CPU', value: 12, legacyIds: [9, 11] }])).toEqual([12]);
+    expect(reconcileComponentParamValue([18], [{ label: 'CPU', value: 12, legacyIds: [12, 18] }])).toEqual([12]);
     expect(reconcileComponentSwitchValue('missing', OPTIONS)).toBeNull();
     expect(reconcileComponentSwitchValue('1', [])).toBe('1');
   });
@@ -155,5 +159,49 @@ describe('reconcileComponentParamValue multiple', () => {
         userParams: { cheshi2: reconciled },
       }),
     ).toEqual({ cheshi2: ['1', '2'] });
+  });
+
+  test('内置多选目录会把旧图保存的单值指标转成数组再发请求', () => {
+    const catalog: ParamItem[] = [
+      {
+        name: 'metric_id',
+        alias_name: '指标',
+        type: 'string',
+        filterType: 'params',
+        value: [],
+        inputConfig: {
+          control: 'select',
+          multiple: true,
+          maxCount: 5,
+          optionsSource: { type: 'static', staticItems: [{ label: 'CPU', value: 12 }] },
+        },
+      },
+    ];
+    const saved: ParamItem[] = [
+      {
+        ...catalog[0],
+        value: 18,
+        inputConfig: {
+          control: 'select',
+          optionsSource: { type: 'static', staticItems: [{ label: 'CPU', value: 12 }] },
+        },
+      },
+    ];
+    expect(
+      processDataSourceParams({
+        sourceParams: saved,
+        definitionParams: catalog,
+        userParams: { metric_id: 18 },
+      }),
+    ).toEqual({ metric_id: [18] });
+  });
+
+  test('旧图单值指标先转成数组，再经 legacy_ids 对齐到代表编号且不清空', () => {
+    const options: InputOption[] = [
+      { label: 'CPU 使用率', value: 12, legacyIds: [12, 18] },
+    ];
+    const coerced = coerceValueForMultiple(18, true);
+    expect(coerced).toEqual([18]);
+    expect(reconcileComponentParamValue(coerced ?? undefined, options)).toEqual([12]);
   });
 });

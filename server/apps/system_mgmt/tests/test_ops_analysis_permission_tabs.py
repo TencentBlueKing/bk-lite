@@ -26,6 +26,9 @@ def _operation_analysis_module_list():
                 {"name": "dashboard", "display_name": "仪表盘"},
                 {"name": "topology", "display_name": "拓扑图"},
                 {"name": "architecture", "display_name": "架构图"},
+                {"name": "screen", "display_name": "大屏"},
+                {"name": "report", "display_name": "报表"},
+                {"name": "networkTopology", "display_name": "网络拓扑"},
             ],
         },
         {"name": PERMISSION_DATASOURCE, "display_name": "数据源", "children": []},
@@ -53,6 +56,9 @@ def test_get_app_module_translates_ops_analysis_tabs_for_english_locale():
         "dashboard": "Dashboard",
         "topology": "Topology",
         "architecture": "Architecture",
+        "screen": "Screen",
+        "report": "Report",
+        "networkTopology": "Network topology",
     }
     assert by_name["datasource"]["display_name"] == "Data source"
     assert _operation_analysis_module_list()[1]["display_name"] == "数据源"

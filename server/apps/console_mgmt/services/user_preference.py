@@ -7,6 +7,8 @@ from apps.console_mgmt.models import UserPreference
 from apps.system_mgmt.models import Group
 
 ACTIVE_GROUP = "active_group"
+CONSOLE_LAYOUT = "console_layout"
+CONSOLE_LAYOUTS = ("classic", "app-top")
 
 
 class PreferenceRejected(Exception):
@@ -86,6 +88,34 @@ def read_active_group_id(username, domain):
     return str(group_id)
 
 
+def save_console_layout(user, raw_layout):
+    username, domain = account_of(user)
+    if not username:
+        raise PreferenceRejected("unauthenticated")
+    if raw_layout not in CONSOLE_LAYOUTS:
+        raise PreferenceRejected("invalid_layout")
+    UserPreference.objects.update_or_create(
+        username=username,
+        domain=domain,
+        key=CONSOLE_LAYOUT,
+        defaults={"content": {"layout": raw_layout}},
+    )
+
+
+def read_console_layout(username, domain):
+    row = UserPreference.objects.filter(
+        username=username,
+        domain=domain or "domain.com",
+        key=CONSOLE_LAYOUT,
+    ).first()
+    if row is None:
+        return None
+    layout = (row.content or {}).get("layout")
+    if layout not in CONSOLE_LAYOUTS:
+        return None
+    return layout
+
+
 def delete_preferences_for_accounts(accounts):
     """删除这些账号的全部偏好行。accounts 是 (username, domain) 列表。"""
     if not accounts:
@@ -99,10 +129,12 @@ def delete_preferences_for_accounts(accounts):
 
 
 def preference_visible(request):
-    """API Key（external token）不读取偏好。没有 token 的控制台会话要读。"""
+    """API Key 不读取偏好。没有 token 的控制台会话要读。"""
     from apps.core.services.legacy_third_login_service import extract_bearer_token
     from apps.system_mgmt.utils.login_session import TOKEN_USE_EXTERNAL, decode_claims
 
+    if getattr(request, "api_pass", False):
+        return False
     token = extract_bearer_token(request)
     if not token:
         return True

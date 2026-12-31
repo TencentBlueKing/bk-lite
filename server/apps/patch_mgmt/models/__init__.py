@@ -1,4 +1,4 @@
-from apps.patch_mgmt.models.baseline import BaselineRequirement, HostBaselineBinding, HostComplianceSnapshot, PatchBaseline  # noqa
+from apps.patch_mgmt.models.baseline import BaselineRequirement, HostBaselineBinding, HostComplianceSnapshot, HostPatchDecision, PatchBaseline  # noqa
 from apps.patch_mgmt.models.governance import GovernanceTask, GovernanceTaskHost  # noqa
 from apps.patch_mgmt.models.notification import AssessmentNotificationDelivery  # noqa
 from apps.patch_mgmt.models.patch import LinuxPatchDetail, Patch, WindowsPatchDetail  # noqa
@@ -16,6 +16,8 @@ __all__ = [
     "PatchBaseline",
     "BaselineRequirement",
     "HostBaselineBinding",
+    "HostComplianceSnapshot",
+    "HostPatchDecision",
     "GovernanceTask",
     "GovernanceTaskHost",
     "AssessmentNotificationDelivery",

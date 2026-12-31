@@ -178,7 +178,7 @@ class MonitorPolicyScan:
         """处理阈值告警"""
         alert_events, info_events, hold_events = self.alert_detector.detect_threshold_alerts()
         self.alert_detector.count_events(alert_events, info_events)
-        recovered_events = self.alert_detector.recover_threshold_alerts() or []
+        recovered_events = self.alert_detector.recover_threshold_alerts(info_events) or []
         return alert_events, info_events, hold_events, recovered_events
 
     def _process_no_data_alerts(self):
@@ -209,9 +209,8 @@ class MonitorPolicyScan:
     def _record_snapshots(self, info_events, event_objs, new_alerts):
         """记录告警生命周期快照"""
         has_active_alerts = bool(self.active_alerts) or bool(new_alerts)
-        has_snapshot_data = bool(info_events) or bool(event_objs) or bool(new_alerts)
 
-        if has_active_alerts and has_snapshot_data:
+        if has_active_alerts:
             self._execute_step(
                 "Create metric snapshots",
                 self.snapshot_recorder.record_snapshots_for_active_alerts,

@@ -154,7 +154,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["arista"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 传感器分流：value * 10^((scale-9)*3 - precision)；DOM RX/TX Power → 光功率，其余 celsius → 温度。----
 [[processors.starlark]]
@@ -223,7 +223,7 @@ def apply(metric):
     return cleanup(metric)
 '''
     [processors.starlark.tagpass]
-        brand = ["arista"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 风扇：只保留 ENTITY-MIB entPhysicalClass fan(7)，且必须有 oper 状态。----
 [[processors.starlark]]
@@ -237,7 +237,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["arista"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 电源：只保留 ENTITY-MIB entPhysicalClass powerSupply(6)，且必须有 oper 状态。----
 [[processors.starlark]]
@@ -251,7 +251,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["arista"]
+        instance_id = ["{{ instance_id }}"]
 
 # 1↔3 不是幂等的。tagpass 跨 key 是 OR，只锁 instance_id，避免多台或混品牌反复改写。
 # ---- 风扇状态归一：enabled(3)→1(正常)，unknown(1)→3(未知)，disabled/testing 及其余→2(异常)。----

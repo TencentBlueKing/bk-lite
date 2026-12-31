@@ -5,9 +5,9 @@ import { getPluginBrandIcon, getBrandLabel } from '../src/app/monitor/utils/comm
 // 拼接 CE_BRANDS 与 EE __ENTERPRISE_BRANDS 的策略。
 // 失败降级:window undefined / __ENTERPRISE_BRANDS 缺失 → 拼接空数组,原状走纯 CE BRANDS。
 
-type WindowShim = {
+interface WindowShim {
   __ENTERPRISE_BRANDS?: Array<{ match: RegExp; label: string; icon?: string }>;
-};
+}
 
 const originalWindow = global.window;
 
@@ -95,5 +95,24 @@ withWindow(
     assert.equal(getBrandLabel('VTRAK'), 'Promise VTrak', 'getBrandLabel 命中 EE vtrak');
   }
 );
+
+const runtime: WindowShim = {};
+withWindow(runtime, () => {
+  assert.equal(getBrandLabel('SYNOLOGY'), undefined);
+  runtime.__ENTERPRISE_BRANDS = [
+    { match: /synology/i, label: 'Synology', icon: 'mm-synology_synology' },
+    { match: /linksys/i, label: 'Duplicate', icon: 'duplicate' },
+  ];
+  assert.equal(getBrandLabel('SYNOLOGY'), 'Synology');
+  assert.equal(getPluginBrandIcon('SYNOLOGY'), 'mm-synology_synology');
+  assert.equal(getBrandLabel('linksys'), 'Linksys');
+  assert.equal(getPluginBrandIcon('linksys'), undefined, '社区品牌无图标时仍保留对象默认图标');
+
+  runtime.__ENTERPRISE_BRANDS = [{ match: /synology/i, label: 'Synology NAS' }];
+  assert.equal(getBrandLabel('SYNOLOGY'), 'Synology NAS');
+  assert.equal(getPluginBrandIcon('SYNOLOGY'), undefined);
+  delete runtime.__ENTERPRISE_BRANDS;
+  assert.equal(getBrandLabel('SYNOLOGY'), undefined);
+});
 
 console.log('getPluginBrandIcon/getBrandLabel EE 拼接 validation passed');

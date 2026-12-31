@@ -72,6 +72,8 @@ python manage.py installer_init \
 installer/windows/x86_64/bklite-controller-bootstrap.exe
 ```
 
+批量安装需要按发布版本的[安装器源码](../../agents/sidecar-installer/bulk_install.go)重建并上传 `bklite-controller-bootstrap.exe`。服务端检查对象是否存在，无法据此确认二进制支持 `--bulk-token`。发布验收要核对重建版本并实测批量安装。
+
 流水线必须将命令失败视为发布失败，不得忽略退出码。上传完成后应校验对象存在、大小非零，并将本次构建记录的 SHA-256 与下载对象进行比对；至少要保留上一版本 bootstrap，以便回滚时重新上传。
 
 该初始化与原 Windows GUI 安装器初始化是两个独立命令，不能互相替代：

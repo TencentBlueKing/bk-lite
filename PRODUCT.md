@@ -35,4 +35,14 @@ BK-Lite 是一个 AI First 的轻量运维产品，目标是在较低部署成�
 ## 可访问性与包容性
 默认按桌面产品界面标准治理，至少满足常规可读性、键盘可操作性和状态可感知要求。正文与辅助文本必须保持足够对比度，图标按钮应具备可读标签，长文本、多语言内容和资源名需要安全省略或完整展开。加载、空状态、错误状态、权限受限和只读状态都应提供明确反馈，不把关键信息只交给颜色、图标或瞬时 toast。
 
-长期产品事实进入 `specs/capabilities/`，跨会话实现取舍进入 `specs/changes/`，难以回滚的决定进入 `docs/adr/`。
+## 控制台布局偏好
+
+用户在顶栏菜单中选择「应用顶栏」或「经典」，只改变导航布局。默认使用「应用顶栏」，站内应用在当前页打开，自定义应用和外链另开页。进入详情页保留左侧二级菜单，详情导航在内容区。「经典」通过九宫格另开应用。
+
+布局按账号保存。刷新时保留当前账号在本机的选择，退出时清除本机布局，重新登录或换浏览器后恢复服务端偏好。升级后首次登录，若服务端没有偏好且旧布局没有归属账号，先沿用旧布局，等用户主动切换再写入服务端。没有可用偏好时回退到「应用顶栏」。参见[布局恢复测试](web/src/console-layout/__tests__/storage.test.ts)和[升级前后的约定](https://github.com/TencentBlueKing/bk-lite/blob/8f985eb4f362561bf27ae26c509a4e4516848530/specs/capabilities/legacy-fuctionlist-08-控制台-功能清单.md#L79-L82)。
+
+## 产品决策与验收
+
+已确认的产品取舍进入 [产品决策](docs/design/product-decisions/)，已实现的系统结构见 [ARD](docs/ard/README.md)，难以回滚的架构决定进入 [ADR](docs/adr/)。
+
+涉及授权、跨组织数据或自动执行时，按业务查阅[身份与审计](docs/design/product-decisions/identity-access-and-audit.md)、[资产归属](docs/design/product-decisions/asset-ownership-and-collection.md)、[告警与观测](docs/design/product-decisions/alert-and-observability-semantics.md)、[作业与采集](docs/design/product-decisions/job-and-collector-safety.md)或[智能体与编排](docs/design/product-decisions/agent-workflow-and-report-boundaries.md)。判断能否交付前，另查[各环境的验收证据](docs/validation/business-acceptance.md)。

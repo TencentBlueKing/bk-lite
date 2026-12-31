@@ -47,13 +47,29 @@ class TestRecordLifecycleEvents:
         assert created[0].action == MonitorEvent.Action.CLOSED
         assert "manual" in created[0].content
         assert "admin" in created[0].content
-        assert record_lifecycle_events(
+        assert (
+            record_lifecycle_events(
+                [alert],
+                MonitorEvent.Action.CLOSED,
+                event_time=now,
+                operator="admin",
+                reason="manual",
+            )
+            == []
+        )
+
+    def test_recovery_event_can_override_alert_value_including_zero(self):
+        alert = _alert(value=3, metric_instance_id="('h1',)")
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        created = record_lifecycle_events(
             [alert],
-            MonitorEvent.Action.CLOSED,
+            MonitorEvent.Action.RECOVERED,
             event_time=now,
-            operator="admin",
-            reason="manual",
-        ) == []
+            values_by_alert_id={alert.id: 0},
+        )
+        assert created[0].value == 0
+        alert.refresh_from_db()
+        assert alert.value == 3
 
 
 def test_claimed_assigned_are_outside_status_unique_constraint():

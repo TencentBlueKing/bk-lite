@@ -69,6 +69,8 @@
 # ---- P1/P2 电源归一：on(1)→1(正常)、off(0)→2(异常)、unknown(2)→3(未知)。OK 继电器仍透传原始码。----
 [[processors.enum]]
     namepass = ["psu1", "psu2"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "status"
         [processors.enum.mapping.value_mappings]

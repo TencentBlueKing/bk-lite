@@ -125,5 +125,9 @@ def apply(metric):
         return metric
     return None
 '''
+
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]
+
 # ---- 温度/风扇/电源：Palo Alto 走 PAN-ENTITY-EXT entity-sensor（需按 entPhySensorType 行级过滤）。----
 # ---- telegraf inputs.snmp 不能按传感器类型过滤 → 标 N/A 不采（架构限制，同 fortinet/checkpoint 温度）。----

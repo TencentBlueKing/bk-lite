@@ -251,4 +251,5 @@ def _build_ai_message(payload: dict) -> AIMessage:
                     "type": "tool_call",
                 }
             )
-    return AIMessage(content="".join(text_parts), tool_calls=tool_calls)
+    stop_reason = payload.get("stop_reason") if isinstance(payload, dict) else None
+    return AIMessage(content="".join(text_parts), tool_calls=tool_calls, response_metadata={"stop_reason": stop_reason} if stop_reason else {})

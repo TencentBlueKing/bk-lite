@@ -503,7 +503,7 @@ class MonitorAlertMetricSnapshot(TimeInfo):
         verbose_name="监控对象实例ID",
     )
 
-    # 快照数据 - 使用 S3JSONField 存储到 S3/MinIO，节省数据库空间
+    # 已归档快照。空字符串表示尚未归档；活跃期点在 MonitorAlertSnapshotPoint。
     # 格式: [
     #   {"type": "pre_alert", "snapshot_time": "xxx", "raw_data": {...}},
     #   {"type": "event", "event_id": "xxx", "event_time": "xxx", "snapshot_time": "xxx", "raw_data": {...}},
@@ -512,16 +512,50 @@ class MonitorAlertMetricSnapshot(TimeInfo):
     snapshots = S3JSONField(
         bucket_name="monitor-alert-raw-data",
         compressed=True,
-        default=list,
+        default="",
         delete_previous_on_update=True,
         verbose_name="快照数据集合",
     )
+    last_point_time = models.DateTimeField(blank=True, null=True, db_index=True, verbose_name="最近一个待归档点时间")
+    last_point_level = models.CharField(max_length=20, default="", blank=True, verbose_name="最近一个点的级别")
 
     class Meta:
         verbose_name = "告警指标快照"
         verbose_name_plural = "告警指标快照"
         indexes = [
             models.Index(fields=["alert", "policy_id"]),
+        ]
+
+
+class MonitorAlertSnapshotPoint(models.Model):
+    """活跃告警尚未归档的快照点。"""
+
+    POINT_TYPE_CHOICES = (
+        ("pre_alert", "pre_alert"),
+        ("event", "event"),
+        ("info", "info"),
+        ("no_data", "no_data"),
+    )
+
+    alert = models.ForeignKey(
+        "MonitorAlert",
+        on_delete=models.CASCADE,
+        related_name="snapshot_points",
+        verbose_name="关联告警",
+    )
+    point_type = models.CharField(max_length=20, choices=POINT_TYPE_CHOICES, verbose_name="点类型")
+    snapshot_time = models.DateTimeField(verbose_name="点时间")
+    event_id = models.CharField(max_length=50, default="", blank=True, verbose_name="生命周期事件ID")
+    data = models.JSONField(verbose_name="单点快照")
+
+    class Meta:
+        verbose_name = "告警快照点"
+        verbose_name_plural = "告警快照点"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("alert", "snapshot_time", "point_type", "event_id"),
+                name="uniq_monitor_alert_snapshot_point",
+            ),
         ]
 
 

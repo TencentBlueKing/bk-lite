@@ -332,7 +332,7 @@ class TestMonitorMetricsHandler:
         assert "dimensions" in cpu
         assert "view_query" in cpu
 
-    def test_compact_returns_option_fields_only(self):
+    def test_compact_without_instances_returns_empty_catalog(self):
         obj = MonitorObject.objects.create(name="NMMCompactObj", level="base")
         plugin = MonitorPlugin.objects.create(name="NMMCompactPlugin")
         group = MetricGroup.objects.create(monitor_object=obj, monitor_plugin=plugin, name="g")
@@ -348,15 +348,9 @@ class TestMonitorMetricsHandler:
         )
         full = nm.monitor_metrics(obj.id, user_info={"locale": "en"})
         compact = nm.monitor_metrics(obj.id, user_info={"locale": "en"}, compact="true")
-        assert compact["result"] is True
-        cpu = compact["data"][0]
-        assert set(cpu) == {"id", "option_label", "name", "display_name", "unit"}
-        assert cpu["id"] == full["data"][0]["id"]
-        assert cpu["option_label"] == full["data"][0]["option_label"]
-        assert cpu["name"] == "cpu"
-        assert cpu["display_name"] == full["data"][0]["display_name"]
-        assert "monitor_plugin_name" not in cpu
+        assert full["result"] is True
         assert full["data"][0]["monitor_plugin_name"] == "NMMCompactPlugin"
+        assert compact == {"result": True, "data": [], "message": ""}
         omitted = nm.monitor_metrics(obj.id, user_info={"locale": "en"}, compact="false")
         assert omitted["data"][0]["description"] == "long description"
         assert omitted["data"][0]["query"] == "cpu_usage{}"
@@ -1290,8 +1284,9 @@ class TestQueryMonitorAlertSegments:
         assert out["result"] is False
         assert "时间" in out["message"]
 
-    def test_no_authorized_instances_returns_empty(self, mocker):
-        obj = MonitorObject.objects.create(name="QMASObj", level="base")
+    @pytest.mark.parametrize("visible", [True, False])
+    def test_no_authorized_instances_returns_empty(self, mocker, visible):
+        obj = MonitorObject.objects.create(name="QMASObj", level="base", is_visible=visible)
         mocker.patch("apps.monitor.nats.monitor.get_permission_rules", return_value={"team": [1]})
         mocker.patch(
             "apps.monitor.nats.monitor.permission_filter",
@@ -1307,8 +1302,16 @@ class TestQueryMonitorAlertSegments:
         )
         assert out["result"] is True
         assert out["data"]["count"] == 0
+        if visible:
+            assert out["data"]["query_scope"] == {"monitor_object_id": obj.id, "monitor_object_name": obj.name}
+        else:
+            assert "query_scope" not in out["data"]
 
-    def test_returns_alert_segments(self, mocker):
+    @pytest.mark.parametrize(
+        "status, end_hour, expected",
+        [("new", None, True), ("recovered", 13, True), ("closed", 12, False), ("recovered", 11, False), ("closed", None, None)],
+    )
+    def test_returns_alert_segments(self, mocker, status, end_hour, expected):
         from datetime import datetime, timezone
 
         from apps.monitor.models import MonitorAlert
@@ -1337,10 +1340,11 @@ class TestQueryMonitorAlertSegments:
         MonitorAlert.objects.create(
             policy_id=policy.id,
             monitor_instance_id="('h1',)",
-            status="new",
+            status=status,
+            end_event_time=datetime(2025, 1, 1, end_hour, tzinfo=timezone.utc) if end_hour else None,
             level="critical",
             organizations=[1],
-            start_event_time=datetime(2026, 1, 1, 12, tzinfo=timezone.utc),
+            start_event_time=datetime(2025, 1, 1, 10, tzinfo=timezone.utc),
         )
         mocker.patch("apps.monitor.nats.monitor.get_permission_rules", return_value={"team": [1]})
         mocker.patch(
@@ -1354,13 +1358,15 @@ class TestQueryMonitorAlertSegments:
         out = nm.query_monitor_alert_segments(
             {
                 "monitor_obj_id": obj.id,
-                "start": "2026-01-01 00:00:00",
-                "end": "2026-01-02 00:00:00",
+                "start": "2025-01-01 00:00:00",
+                "end": "2025-01-01 12:00:00",
             },
             user_info={"user": SimpleNamespace(username="u", domain="d"), "team": 1},
         )
         assert out["result"] is True
         assert out["data"]["count"] == 1
+        assert out["data"]["query_scope"] == {"monitor_object_id": obj.id, "monitor_object_name": obj.name}
+        assert out["data"]["items"][0]["active_at_window_end"] is expected
 
     def test_paginates_before_building_segments(self, mocker):
         from datetime import datetime, timezone

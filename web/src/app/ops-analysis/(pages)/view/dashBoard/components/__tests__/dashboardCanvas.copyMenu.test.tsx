@@ -142,6 +142,15 @@ const openMoreMenu = async () => {
   await user.click(more);
 };
 
+it('keeps the description accessible beside the title when a short card hides it', async () => {
+  const description = '汇总已完成同步的记录，迟到数据会在下一次刷新后显示。';
+  renderCanvas([{ ...dataWidget, description }]);
+  const heading = await screen.findByRole('heading', { name: 'CPU' });
+  fireEvent.focus(heading);
+  expect((await screen.findByRole('tooltip')).textContent).toContain(description);
+  expect(screen.getByTestId('widget-runtime')).toBeTruthy();
+});
+
 describe('DashboardCanvas copy menu', () => {
   it('includes 复制 between edit and delete for a data widget in edit mode', async () => {
     renderCanvas([dataWidget], { isEditMode: true });

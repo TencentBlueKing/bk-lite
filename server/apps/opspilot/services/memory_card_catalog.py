@@ -143,46 +143,26 @@ def append_card(content: str, new_body: str) -> str:
 
 
 def coerce_updated_card(raw: str, heading: str) -> str:
-    text = (raw or "").strip()
-    cards = parse_memory_cards(text)
-    if not cards:
-        if text.lstrip().startswith("###"):
-            return text
-        return f"### {heading}\n{text}" if text else f"### {heading}"
-    wanted = normalize_memory_key(heading)
-    for card in cards:
-        if normalize_memory_key(card.heading) == wanted:
-            return card.body.strip()
-    return cards[0].body.strip()
+    """保留已匹配的卡片标题，正文中的同级标题作为子节，避免截掉后续记录。"""
+    text = raw.strip()
+    first = _HEADING_RE.match(text)
+    if first and normalize_memory_key(first.group(1)) == normalize_memory_key(heading):
+        text = text[first.end() :].strip()
+    body = _HEADING_RE.sub(lambda match: "#" + match.group(), text)
+    return f"### {heading}\n{body}" if body else ""
 
 
 def resolve_catalog_match(cards: list, payload: dict) -> MemoryCard | None:
-    if not isinstance(payload, dict):
+    """只有明确选择 new 才追加；未知编号或不完整的决定交由写入任务重试。"""
+    if set(payload) != {"target"}:
+        raise ValueError("missing or ambiguous memory target")
+    target = payload["target"]
+    if target == "new":
         return None
-    action = str(payload.get("action") or "").strip().casefold()
-    if action in {"create", "new"}:
-        return None
-    if action and action not in {"update", "match"}:
-        return None
-
-    if "index" in payload and payload.get("index") is not None:
-        try:
-            index = int(payload["index"])
-        except (TypeError, ValueError):
-            return None
-        for card in cards:
-            if card.index == index:
-                return card
-        return None
-
-    heading = str(payload.get("heading") or payload.get("title") or "").strip()
-    if not heading:
-        return None
-    wanted = normalize_memory_key(heading)
     for card in cards:
-        if normalize_memory_key(card.heading) == wanted:
+        if str(card.index) == target:
             return card
-    return None
+    raise ValueError("unknown memory target")
 
 
 def _card_summary(body: str) -> str:
