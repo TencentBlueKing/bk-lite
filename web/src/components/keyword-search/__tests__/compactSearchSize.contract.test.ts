@@ -11,24 +11,36 @@ const read = (...segments: string[]) =>
   readFileSync(resolve(srcRoot, ...segments), 'utf8');
 
 describe('tree and list search size', () => {
-  it('keeps system manager tree search compact', () => {
-    expect(read('app/system-manager/components/user/GroupTree.tsx')).toMatch(
-      /<KeywordSearch[\s\S]*size="small"/,
-    );
+  it('keeps transfer tree search compact', () => {
     expect(read('app/system-manager/components/user/TransferRightTree.tsx')).toMatch(
       /<KeywordSearch[\s\S]*size="small"/,
     );
   });
 
-  it('uses compact search in CMDB, log and monitor tree sidebars', () => {
+  it('uses ordinary search height in page tree sidebars', () => {
+    expect(read('app/system-manager/components/user/GroupTree.tsx')).not.toMatch(
+      /<KeywordSearch[\s\S]*size="small"/,
+    );
     expect(read('app/cmdb/(pages)/assetData/page.tsx')).toMatch(
+      /<KeywordSearch[\s\S]*Model\.searchModelPlaceholder/,
+    );
+    expect(read('app/cmdb/(pages)/assetData/page.tsx')).not.toMatch(
       /<KeywordSearch\s+size="small"[\s\S]*Model\.searchModelPlaceholder/,
     );
-    expect(read('app/monitor/components/treeSelector/index.tsx')).toMatch(
+    expect(read('app/monitor/components/treeSelector/index.tsx')).not.toMatch(
       /<KeywordSearch\s+size="small"/,
     );
-    expect(read('app/log/components/tree-selector/index.tsx')).toMatch(
+    expect(read('app/log/components/tree-selector/index.tsx')).not.toMatch(
       /<KeywordSearch\s+size="small"/,
+    );
+    expect(read('app/log/(pages)/analysis/page.tsx')).not.toMatch(
+      /<KeywordSearch\s+size="small"/,
+    );
+    expect(read('app/ops-analysis/components/sidebar.tsx')).not.toMatch(
+      /<KeywordSearch[\s\S]{0,160}size="small"/,
+    );
+    expect(read('app/opspilot/components/wiki/WikiDirectoryTree.tsx')).not.toMatch(
+      /<KeywordSearch[\s\S]{0,160}size="small"/,
     );
   });
 

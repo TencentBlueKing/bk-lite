@@ -130,38 +130,42 @@ const ProviderPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-full w-full rounded-3xl">
-      <ListPageHeader
-        title={t('provider.vendor.pageTitle')}
-        description={t('provider.vendor.pageDescription')}
-        filters={(
-          <KeywordSearch
-            allowClear
-            value={searchValue}
-            placeholder={t('provider.vendor.searchPlaceholder')}
-            className="w-60"
-            onChange={(event) => setSearchValue(event.target.value)}
-            onSearch={handleSearch}
-          />
-        )}
-        actions={(
-          <>
-            <Button icon={<ReloadOutlined />} onClick={handleRefresh} aria-label={t('common.refresh')} />
-            <Button type="primary" icon={<PlusOutlined />} onClick={openAddModal}>
-              {t('common.new')}
-            </Button>
-          </>
-        )}
-      />
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-3xl">
+      <div className="shrink-0">
+        <ListPageHeader
+          title={t('provider.vendor.pageTitle')}
+          description={t('provider.vendor.pageDescription')}
+          filters={(
+            <KeywordSearch
+              allowClear
+              value={searchValue}
+              placeholder={t('provider.vendor.searchPlaceholder')}
+              className="w-60"
+              onChange={(event) => setSearchValue(event.target.value)}
+              onSearch={handleSearch}
+            />
+          )}
+          actions={(
+            <>
+              <Button icon={<ReloadOutlined />} onClick={handleRefresh} aria-label={t('common.refresh')} />
+              <Button type="primary" icon={<PlusOutlined />} onClick={openAddModal}>
+                {t('common.new')}
+              </Button>
+            </>
+          )}
+        />
+      </div>
 
-      <VendorCardGrid
-        vendors={displayedVendors}
-        loading={loading}
-        onOpen={handleOpenDetail}
-        onEdit={openEditModal}
-        onDelete={handleDelete}
-        onChange={handleVendorChange}
-      />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <VendorCardGrid
+          vendors={displayedVendors}
+          loading={loading}
+          onOpen={handleOpenDetail}
+          onEdit={openEditModal}
+          onDelete={handleDelete}
+          onChange={handleVendorChange}
+        />
+      </div>
 
       <VendorModal
         visible={isModalVisible}

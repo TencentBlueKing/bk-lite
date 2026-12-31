@@ -94,7 +94,7 @@
 
       .treeCount {
         flex: none;
-        color: var(--color-text-4);
+        color: var(--color-text-3);
         font-size: 12px;
         font-weight: 400;
         line-height: 18px;
@@ -135,6 +135,14 @@
         :global(.ant-tree-node-selected) .treeLabel,
         :global(.ant-tree-node-selected .ant-tree-title) {
           font-weight: 500;
+        }
+
+        :global(.ant-tree-show-line .ant-tree-indent-unit::before) {
+          border-color: var(--color-border-1);
+        }
+
+        :global(.ant-tree-node-content-wrapper:hover) {
+          background: var(--color-bg-hover);
         }
       }
     }

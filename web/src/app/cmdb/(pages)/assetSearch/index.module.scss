@@ -276,7 +276,7 @@
     }
 
     :global(.ant-input::placeholder) {
-        color: var(--color-text-4);
+        color: var(--color-text-placeholder);
     }
 
     :global(.ant-input-suffix) {
@@ -655,6 +655,10 @@
     overflow: hidden;
 }
 
+.timeCell {
+    white-space: nowrap;
+}
+
 .typePill {
     display: inline-block;
     box-sizing: border-box;
@@ -716,6 +720,10 @@
 }
 
 .followedItem {
+    display: grid !important;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    align-items: center;
     min-height: 42px;
     margin-bottom: 0;
     padding: 3px 4px !important;
@@ -748,7 +756,10 @@
     }
 
     :global(.ant-list-item-action) {
-        margin-inline-start: 8px;
+        display: flex;
+        flex-wrap: nowrap;
+        margin-inline-start: 0 !important;
+        white-space: nowrap;
     }
 
     :global(.ant-list-item-action > li) {
@@ -795,9 +806,10 @@
     }
 
     :global(.ant-list-items) {
-        display: flex;
-        flex-direction: column;
-        gap: 0;
+        display: grid;
+        grid-template-columns: 28px minmax(6em, 240px) minmax(48px, 164px) minmax(72px, 1fr) max-content;
+        align-content: start;
+        gap: 0 8px;
         min-height: 0;
         max-height: 100%;
         padding: 0 2px 2px 0;
@@ -848,24 +860,13 @@
     }
 }
 
-.followedAssetRow {
-    display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) max-content;
-    align-items: center;
-    column-gap: 14px;
-    min-width: 0;
-    width: 100%;
-}
-
+.followedAssetRow,
 .followedAssetIdentity {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
+    display: contents;
 }
 
 .followedAssetName {
-    flex: 0 1 auto;
+    max-width: 100%;
     min-width: 0;
     overflow: hidden;
     color: var(--color-text-1);
@@ -877,11 +878,12 @@
 
 .assetModelPill {
     display: inline-grid;
-    flex: 0 0 auto;
-    margin-left: 6px;
+    grid-template-columns: minmax(0, 1fr);
+    justify-self: start;
     align-items: center;
     box-sizing: border-box;
-    max-width: 132px;
+    width: max-content;
+    max-width: 100%;
     min-width: 0;
     height: 22px;
     padding: 0 8px;
@@ -895,6 +897,8 @@
 }
 
 .assetModelPillText {
+    display: block;
+    max-width: 100%;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -903,15 +907,15 @@
 
 .followedAssetOrg {
     display: inline-flex;
-    flex: 0 1 auto;
     align-items: center;
     gap: 4px;
-    min-width: 48px;
-    margin-left: 10px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
     overflow: hidden;
-    color: var(--color-text-4);
+    color: var(--color-text-2);
     font-size: 12px;
-    line-height: 12px;
+    line-height: 16px;
 
     :global(.anticon) {
         display: inline-flex;
@@ -920,7 +924,7 @@
         justify-content: center;
         width: 10px;
         height: 10px;
-        color: var(--color-text-4);
+        color: var(--color-text-2);
         font-size: 10px;
         line-height: 0;
         vertical-align: 0;
@@ -932,10 +936,10 @@
         }
     }
 
-    span {
+    > div {
         min-width: 0;
         overflow: hidden;
-        line-height: 12px;
+        line-height: 16px;
         text-overflow: ellipsis;
         white-space: nowrap;
     }

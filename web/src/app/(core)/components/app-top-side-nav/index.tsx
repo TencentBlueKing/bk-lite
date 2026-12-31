@@ -146,7 +146,7 @@ const AppTopSideNav = ({ menus, pathname }: AppTopSideNavProps) => {
             type="button"
             aria-label={collapsed ? t('common.expandSideNav') : t('common.collapseSideNav')}
             onClick={toggle}
-            className="flex h-8 w-8 appearance-none items-center justify-center rounded-[8px] border-0 bg-transparent p-0 text-[var(--color-text-3)] transition-colors hover:bg-[var(--color-components-nav-button-bg-hover)] hover:text-[var(--color-text-1)]"
+            className="flex h-8 w-8 cursor-pointer appearance-none items-center justify-center rounded-[8px] border-0 bg-transparent p-0 text-[var(--color-text-3)] transition-colors hover:bg-[var(--color-components-nav-button-bg-hover)] hover:text-[var(--color-text-1)]"
           >
             {collapsed ? (
               <MenuUnfoldOutlined className="text-[14px]" />

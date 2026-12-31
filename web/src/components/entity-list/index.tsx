@@ -199,9 +199,9 @@ const EntityList = <T,>({
   }, [descSlot, hoveredCard, iconRender, infoText, menuActions, nameField, onCardClick, showBuiltinTag, singleAction, singleActionType, t]);
 
   return (
-    <div className="w-full h-full">
+    <div className="flex h-full min-h-0 w-full flex-col">
       {!hideToolbar ? (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex min-w-0 items-center gap-2">
             {toolbarPrefix}
             {toolbarLayout === 'split' ? (
@@ -267,27 +267,29 @@ const EntityList = <T,>({
           </div>
         )
       ) : (
-        <div className="@container">
-          {filteredItems.length === 0 ? (
-            openModal ? (
-              <div className="grid grid-cols-1 @sm:grid-cols-2 @md:grid-cols-3 @lg:grid-cols-4 @7xl:grid-cols-5 gap-6">
-                {renderAddButton()}
-              </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="@container">
+            {filteredItems.length === 0 ? (
+              openModal ? (
+                <div className="grid grid-cols-1 @sm:grid-cols-2 @md:grid-cols-3 @lg:grid-cols-4 @7xl:grid-cols-5 gap-6">
+                  {renderAddButton()}
+                </div>
+              ) : (
+                <StandardEmptyState description={t('common.noData')} />
+              )
             ) : (
-              <StandardEmptyState description={t('common.noData')} />
-            )
-          ) : (
-            <div className="grid grid-cols-1 @sm:grid-cols-2 @md:grid-cols-3 @lg:grid-cols-4 @7xl:grid-cols-5 gap-6">
-              {openModal && renderAddButton()}
-              {filteredItems.map((item) =>
-                customRenderCard ? (
-                  <React.Fragment key={(item as any).id}>{customRenderCard(item)}</React.Fragment>
-                ) : (
-                  renderCard(item)
-                ),
-              )}
-            </div>
-          )}
+              <div className="grid grid-cols-1 @sm:grid-cols-2 @md:grid-cols-3 @lg:grid-cols-4 @7xl:grid-cols-5 gap-6">
+                {openModal && renderAddButton()}
+                {filteredItems.map((item) =>
+                  customRenderCard ? (
+                    <React.Fragment key={(item as any).id}>{customRenderCard(item)}</React.Fragment>
+                  ) : (
+                    renderCard(item)
+                  ),
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

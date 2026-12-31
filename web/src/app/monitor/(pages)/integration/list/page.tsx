@@ -700,7 +700,7 @@ const Integration = () => {
                           <div className="min-w-0 flex-1">
                             <h2
                               title={app.display_name}
-                              className="m-0 truncate text-[14.5px] font-semibold text-[var(--color-text-1)]"
+                              className="m-0 truncate text-[15px] font-semibold text-[var(--color-text-1)]"
                             >
                               {app.display_name || '--'}
                             </h2>

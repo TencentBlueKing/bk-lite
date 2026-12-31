@@ -11,6 +11,7 @@ import { useTranslation } from '@/utils/i18n';
 import ResizableTitle from './resizableTitle';
 import {
   createRafScheduler,
+  measureHeightOverflow,
   measureParentContentSlack,
   resolveTableDimensions,
   shouldCopyParentHeight,
@@ -128,6 +129,10 @@ const CustomTable = <T extends object>({
         hasPagination,
         flexGrow,
         slack: measureParentContentSlack(parentElement),
+        overflow: Math.max(
+          measureHeightOverflow(parentElement),
+          measureHeightOverflow(container),
+        ),
         locked: parentFillLockedRef.current,
         suppressed: parentFillSuppressedRef.current,
       });
@@ -167,6 +172,9 @@ const CustomTable = <T extends object>({
       resizeObserver = new ResizeObserver(scheduler.schedule);
       resizeObserver.observe(container);
       resizeObserver.observe(parentElement);
+      if (container.firstElementChild) {
+        resizeObserver.observe(container.firstElementChild);
+      }
     }
     if (typeof scrollY === 'string' && scrollY.includes('vh')) {
       window.addEventListener('resize', scheduler.schedule);

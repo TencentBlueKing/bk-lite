@@ -7,6 +7,7 @@ import dayjs from 'dayjs';
 import { useTranslation } from '@/utils/i18n';
 import Spin from '@/components/spin';
 import { getStoredLocale, normalizeLocale, persistLocale } from '@/utils/userPreferences';
+import { htmlLangFromLocale } from '@/utils/htmlLang';
 import { createLatestRequestGuard } from '@/context/latestRequestGuard';
 import { locales, LocaleKey } from '@/constants/locales';
 import { dayjsLocales } from '@/constants/dayjsLocales';
@@ -49,6 +50,13 @@ export const LocaleProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     dayjs.locale(dayjsLocales[normalizedLocale as LocaleKey] || dayjsLocales.en);
   }, [normalizedLocale]);
+
+  useEffect(() => {
+    if (isLoading) {
+      return;
+    }
+    document.documentElement.lang = htmlLangFromLocale(normalizedLocale);
+  }, [isLoading, normalizedLocale]);
 
   const fetchLocaleMessages = async (locale: string) => {
     const requestId = requestGuard.begin();

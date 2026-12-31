@@ -417,7 +417,7 @@ const Collector = () => {
   };
 
   return (
-    <div className="h-[calc(100vh-80px)] w-full">
+    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
       <EntityList
         data={collectorCards}
         loading={loading}

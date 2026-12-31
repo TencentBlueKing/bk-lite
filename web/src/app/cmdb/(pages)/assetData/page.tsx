@@ -1487,7 +1487,6 @@ const AssetDataContent = () => {
           <div className={assetDataStyle.treeSearchWrapper}>
             <SidebarToolbar>
               <KeywordSearch
-                size="small"
                 className={`${assetDataStyle.treeSearchInput} w-full`}
                 placeholder={t('Model.searchModelPlaceholder')}
                 aria-label={t('Model.searchModelPlaceholder')}

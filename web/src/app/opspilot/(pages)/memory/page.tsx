@@ -206,39 +206,45 @@ const MemoryPage = () => {
   ];
 
   return (
-    <div className="w-full">
-      <ListPageHeader
-        title={t('memory.pageTitle')}
-        description={t('memory.pageDescription')}
-        filters={(
-          <KeywordSearch
-            allowClear
-            placeholder={t('common.search')}
-            onSearch={(value) => setSearchTerm(value)}
-            onChange={(e) => !e.target.value && setSearchTerm('')}
-            className="w-60"
-          />
-        )}
-        actions={(
-          <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-            {t('common.new')}
-          </PermissionButton>
-        )}
-      />
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
+      <div className="shrink-0">
+        <ListPageHeader
+          title={t('memory.pageTitle')}
+          description={t('memory.pageDescription')}
+          filters={(
+            <KeywordSearch
+              allowClear
+              placeholder={t('common.search')}
+              onSearch={(value) => setSearchTerm(value)}
+              onChange={(e) => !e.target.value && setSearchTerm('')}
+              className="w-60"
+            />
+          )}
+          actions={(
+            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+              {t('common.new')}
+            </PermissionButton>
+          )}
+        />
+      </div>
 
       {loading ? (
-        <CardGridSkeleton />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <CardGridSkeleton />
+        </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
-          {filteredSpaces.map((space) => (
-            <MemoryCard
-              key={space.id}
-              space={space}
-              onOpen={handleOpen}
-              onEdit={handleEdit}
-              onDelete={handleDelete}
-            />
-          ))}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+            {filteredSpaces.map((space) => (
+              <MemoryCard
+                key={space.id}
+                space={space}
+                onOpen={handleOpen}
+                onEdit={handleEdit}
+                onDelete={handleDelete}
+              />
+            ))}
+          </div>
         </div>
       )}
 

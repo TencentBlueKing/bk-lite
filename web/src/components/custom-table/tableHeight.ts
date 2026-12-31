@@ -126,25 +126,29 @@ interface ParentHeightCopyInput {
   hasPagination: boolean;
   flexGrow: number;
   slack: number;
+  overflow?: number;
   locked: boolean;
   suppressed: boolean;
 }
 
 // 带分页且没写 scroll.y 时，表格会把高度设成父级 clientHeight。
 // 父级若按内容撑开，这次赋值会把标题、内边距再算进去，下一帧父级更高，滚动条一直往下长。
-// flex-grow 或已经高出内容的父级，高度来自外层，赋值不会把父级撑高。
+// 表格自己是 h-full 时，子元素高度会跟着父级走，slack 接近 0；这时要看父级或表格有没有被内容撑出滚动高度。
 export const shouldCopyParentHeight = ({
   scrollY,
   hasPagination,
   flexGrow,
   slack,
+  overflow = 0,
   locked,
   suppressed,
 }: ParentHeightCopyInput): boolean => {
   if (suppressed || !hasPagination) return false;
   if (scrollY !== undefined && scrollY !== null) return false;
   if (locked || flexGrow > 0) return true;
-  return slack >= IMPOSED_PARENT_SLACK_PX;
+  return slack >= IMPOSED_PARENT_SLACK_PX
+    || slack <= -IMPOSED_PARENT_SLACK_PX
+    || overflow >= IMPOSED_PARENT_SLACK_PX;
 };
 
 const readPx = (value: string): number => {
@@ -168,6 +172,9 @@ export const measureParentContentSlack = (parent: HTMLElement): number => {
   }
   return contentBox - used;
 };
+
+export const measureHeightOverflow = (element: HTMLElement): number =>
+  element.scrollHeight - element.clientHeight;
 
 export const createRafScheduler = (
   callback: () => void,

@@ -34,7 +34,7 @@ const ApplicationPage = () => {
   );
 
   return (
-    <div className="w-full">
+    <div className="h-full min-h-0 w-full overflow-hidden">
       <SystemManagerEntityGrid<ApplicationClientData>
         title={t('system.application.pageTitle')}
         description={t('system.application.pageDesc')}

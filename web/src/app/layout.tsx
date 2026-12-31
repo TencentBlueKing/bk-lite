@@ -32,6 +32,7 @@ import { Watermark, message } from 'antd';
 import Spin from '@/components/spin';
 import { portalBrandingDefaults, usePortalBranding } from '@/hooks/usePortalBranding';
 import { watermarkFontColor } from '@/utils/watermarkPaint';
+import { HTML_LANG_BOOTSTRAP_SCRIPT } from '@/utils/htmlLang';
 import { getProfessionalDashboardPermissionPath } from '@bk-lite/monitor-navigation';
 import { isProfessionalDashboardRoute } from '@/app/routeScope';
 import '@/styles/globals.css';
@@ -384,7 +385,7 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
                   </OrgScopeContent>
                 </WithSideMenuLayout>
               ) : (
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                   <OrgScopeContent scopeKey={scopeKey}>
                     {children}
                   </OrgScopeContent>
@@ -472,6 +473,7 @@ export default function RootLayout({
       <head>
         <ThemeBootstrap />
         <ConsoleLayoutBootstrap />
+        <script dangerouslySetInnerHTML={{ __html: HTML_LANG_BOOTSTRAP_SCRIPT }} />
         {/* Tab title is owned by bootstrap script + PortalTabTitle (avoid a second React <title> overwrite). */}
         <script dangerouslySetInnerHTML={{ __html: PORTAL_TAB_TITLE_BOOTSTRAP_SCRIPT }} />
         <link rel="icon" href="/logo-site.png" type="image/png" data-portal-favicon="true" />

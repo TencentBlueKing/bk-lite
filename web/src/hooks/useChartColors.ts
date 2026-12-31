@@ -38,15 +38,15 @@ const lightColors: ChartColors = {
 };
 
 const darkColors: ChartColors = {
-  axisLine: '#2A3441',
-  splitLine: '#1C232D',
-  axisLabel: '#98A2B3',
+  axisLine: '#3D444D',
+  splitLine: '#212830',
+  axisLabel: '#B7BDC8',
   background: '#161B22',
-  tooltipBg: '#1C232D',
-  tooltipBorder: '#2A3441',
+  tooltipBg: '#212830',
+  tooltipBorder: '#3D444D',
   textPrimary: '#F2F4F7',
   textSecondary: '#D0D5DD',
-  textTertiary: '#98A2B3',
+  textTertiary: '#B7BDC8',
   primary: '#4C82F5',
   success: '#32D583',
   warning: '#FDB022',

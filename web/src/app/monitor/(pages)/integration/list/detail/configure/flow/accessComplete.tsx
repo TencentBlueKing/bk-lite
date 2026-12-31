@@ -35,7 +35,7 @@ const AccessComplete: React.FC<AccessCompleteProps> = ({ onReset }) => {
       <div className="mb-6">
         <div className="flex items-center justify-center mb-4">
           <Icon type="finish" className="text-4xl mr-2" />
-          <h3 className="text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">
+          <h3 className="text-[15px] font-semibold leading-[22px] text-[var(--color-text-1)]">
             {t('monitor.integrations.flow.accessCompleteTitle')}
           </h3>
         </div>

@@ -1,6 +1,7 @@
 import { theme as antdTheme } from 'antd';
 import type { ThemeConfig } from 'antd/es/config-provider/context';
 import type { SemanticColorTokens, ThemeMode } from './contract';
+import { FONT_MONO, FONT_SANS } from './fonts';
 
 export const createAntdTheme = (
   mode: ThemeMode,
@@ -18,6 +19,7 @@ export const createAntdTheme = (
     colorTextSecondary: tokens.textSecondary,
     colorTextTertiary: tokens.textTertiary,
     colorTextQuaternary: tokens.textDisabled,
+    colorTextPlaceholder: 'var(--color-text-placeholder)',
     colorBorder: tokens.borderDefault,
     colorBorderSecondary: tokens.borderSubtle,
     colorFillAlter: tokens.fillSubtle,
@@ -25,6 +27,8 @@ export const createAntdTheme = (
     colorWarning: tokens.statusWarning,
     colorInfo: tokens.statusInfo,
     colorError: tokens.statusError,
+    fontFamily: FONT_SANS,
+    fontFamilyCode: FONT_MONO,
   },
   components: {
     Input: {
@@ -47,7 +51,7 @@ export const createAntdTheme = (
       itemSelectedColor: tokens.sideNavigationActiveText,
     },
     Modal: {
-      titleFontSize: 14.5,
+      titleFontSize: 15,
     },
     Table: {
       cellFontSize: 14,

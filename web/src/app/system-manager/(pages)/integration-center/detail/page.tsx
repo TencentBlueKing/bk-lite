@@ -460,7 +460,7 @@ const IntegrationDetailPage: React.FC = () => {
                       key={group.key}
                       className={idx < baseGroups.length - 1 ? 'border-b border-[var(--color-border)] py-4' : 'pt-4'}
                     >
-                      <div className="mb-4 text-[14.5px] font-semibold text-[var(--color-text)]">{group.title}</div>
+                      <div className="mb-4 text-[15px] font-semibold text-[var(--color-text-1)]">{group.title}</div>
                       {group.description ? (
                         <div className="mb-4 text-[14px] text-[var(--color-text-3)]">{group.description}</div>
                       ) : null}
@@ -471,7 +471,7 @@ const IntegrationDetailPage: React.FC = () => {
                   <>
                     {fieldBuckets.credentialFields.length > 0 ? (
                       <div className="border-b border-[var(--color-border)] py-4">
-                        <div className="mb-4 text-[14.5px] font-semibold text-[var(--color-text)]">
+                        <div className="mb-4 text-[15px] font-semibold text-[var(--color-text-1)]">
                           {t('system.integrationCenter.applicationCredential')}
                         </div>
                         {fieldBuckets.credentialFields.map((field) => renderTemplateField(field))}
@@ -480,7 +480,7 @@ const IntegrationDetailPage: React.FC = () => {
 
                     {fieldBuckets.publicInterfaceFields.length > 0 ? (
                       <div className={fieldBuckets.credentialFields.length > 0 ? 'py-4' : 'pt-4'}>
-                        <div className="mb-4 text-[14.5px] font-semibold text-[var(--color-text)]">
+                        <div className="mb-4 text-[15px] font-semibold text-[var(--color-text-1)]">
                           {t('system.integrationCenter.requestConfig')}
                         </div>
                         {fieldBuckets.publicInterfaceFields.map((field) => renderTemplateField(field))}
@@ -504,7 +504,7 @@ const IntegrationDetailPage: React.FC = () => {
                 )}
               />
               <div className="rounded-md border border-[var(--color-border)] px-5 py-4">
-                <div className="mb-3 text-[14.5px] font-semibold text-[var(--color-text)]">
+                <div className="mb-3 text-[15px] font-semibold text-[var(--color-text-1)]">
                   {t('system.integrationCenter.imGroupPreparationTitle')}
                 </div>
                 <ul className="list-disc space-y-2 pl-5 text-[14px] leading-6 text-[var(--color-text-2)]">
@@ -522,7 +522,7 @@ const IntegrationDetailPage: React.FC = () => {
             <div className="pt-1">
               <Form form={form} layout="vertical" onValuesChange={() => setIsFormDirty(true)}>
                 <div className="py-4">
-                  <div className="mb-4 text-[14.5px] font-semibold text-[var(--color-text)]">
+                  <div className="mb-4 text-[15px] font-semibold text-[var(--color-text-1)]">
                     {t('system.integrationCenter.interfaceConfig')}
                   </div>
                   {activeFields.length > 0 ? (
@@ -617,7 +617,7 @@ const IntegrationDetailPage: React.FC = () => {
         </div>
 
         <aside className="border-l border-[var(--color-border)] px-5 py-5">
-          <div className="mb-4 text-[14.5px] font-semibold text-[var(--color-text)]">{t('system.integrationCenter.statusSummary')}</div>
+          <div className="mb-4 text-[15px] font-semibold text-[var(--color-text-1)]">{t('system.integrationCenter.statusSummary')}</div>
           <div className="space-y-3">
             {summaryItems.map((item) => (
               <div
@@ -627,14 +627,14 @@ const IntegrationDetailPage: React.FC = () => {
                 <div className="mb-1 text-xs text-[var(--color-text-3)]">{item.label}</div>
                 <Badge
                   status={item.tone === 'success' ? 'success' : item.tone === 'error' ? 'error' : 'default'}
-                  text={<span className="text-[14px] text-[var(--color-text)]">{item.value}</span>}
+                  text={<span className="text-[14px] text-[var(--color-text-1)]">{item.value}</span>}
                 />
               </div>
             ))}
           </div>
           {capabilityStatusItems.length > 0 ? (
             <div className="mt-5 border-t border-[var(--color-border)] pt-4">
-              <div className="mb-2 text-sm font-medium text-[var(--color-text)]">
+              <div className="mb-2 text-sm font-medium text-[var(--color-text-1)]">
                 {t('system.integrationCenter.capabilityStatus')}
               </div>
               <div className="space-y-3">
@@ -648,7 +648,7 @@ const IntegrationDetailPage: React.FC = () => {
                     </Tooltip>
                     <Badge
                       status={item.tone === 'success' ? 'success' : item.tone === 'error' ? 'error' : 'default'}
-                      text={<span className="whitespace-nowrap text-[14px] text-[var(--color-text)]">{item.value}</span>}
+                      text={<span className="whitespace-nowrap text-[14px] text-[var(--color-text-1)]">{item.value}</span>}
                     />
                   </div>
                 ))}
@@ -663,7 +663,7 @@ const IntegrationDetailPage: React.FC = () => {
                 backgroundColor: 'color-mix(in srgb, var(--color-fail) 6%, var(--color-bg))',
               }}
             >
-              <div className="flex items-center gap-2 text-[14px] font-medium text-[var(--color-text)]">
+              <div className="flex items-center gap-2 text-[14px] font-medium text-[var(--color-text-1)]">
                 <CloseCircleFilled className="text-[var(--color-fail)]" />
                 <span>{t('system.integrationCenter.errorSummary')}</span>
               </div>

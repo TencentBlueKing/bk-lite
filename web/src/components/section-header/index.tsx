@@ -37,10 +37,10 @@ const SectionHeader: React.FC<SectionHeaderProps> = ({
 
   const variantTitleClassName =
     variant === 'panel'
-      ? 'text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]'
+      ? 'text-[15px] font-semibold leading-[22px] text-[var(--color-text-1)]'
       : variant === 'compact'
-        ? 'text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]'
-        : 'text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]';
+        ? 'text-[15px] font-semibold leading-[22px] text-[var(--color-text-1)]'
+        : 'text-[15px] font-semibold leading-[22px] text-[var(--color-text-1)]';
 
   const variantDescriptionClassName =
     variant === 'panel'

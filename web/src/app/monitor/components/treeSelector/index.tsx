@@ -347,7 +347,6 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
         <SidebarToolbar className="mb-3 shrink-0">
           <div className="flex min-w-0 items-center gap-2">
             <KeywordSearch
-              size="small"
               className="min-w-0 flex-1"
               allowClear
               placeholder={searchPlaceholder || t('monitor.object.searchObject')}

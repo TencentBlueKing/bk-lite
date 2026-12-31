@@ -66,6 +66,7 @@ const EntityList = <T,>({
   const [currentPage, setCurrentPage] = useState(1);
   const observer = useRef<IntersectionObserver>(null as any);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
   const isFetching = useRef(false);
   const typeChangeTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -171,7 +172,7 @@ const EntityList = <T,>({
     };
 
     observer.current = new IntersectionObserver(observerCallback, {
-      root: null,
+      root: listScrollRef.current,
       rootMargin: '100px',
       threshold: 0.1,
     });
@@ -296,35 +297,39 @@ const EntityList = <T,>({
   );
 
   return (
-    <div className="w-full h-full">
-      {pageTitle ? (
-        <ListPageHeader
-          title={pageTitle}
-          description={pageDescription}
-          filters={queryControls}
-          actions={(
-            <>
+    <div className="flex h-[var(--custom-height,calc(100vh-82px))] min-h-0 w-full flex-col overflow-hidden">
+      <div className="shrink-0">
+        {pageTitle ? (
+          <ListPageHeader
+            title={pageTitle}
+            description={pageDescription}
+            filters={queryControls}
+            actions={(
+              <>
+                {headerExtra}
+                {createAction}
+              </>
+            )}
+          />
+        ) : (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {queryControls}
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
               {headerExtra}
               {createAction}
-            </>
-          )}
-        />
-      ) : (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {queryControls}
+            </div>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-            {headerExtra}
-            {createAction}
-          </div>
-        </div>
-      )}
-      {afterHeader}
+        )}
+        {afterHeader}
+      </div>
       {loading ? (
-        <CardGridSkeleton />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <CardGridSkeleton />
+        </div>
       ) : (
-        <>
+        <div ref={listScrollRef} className="min-h-0 flex-1 overflow-y-auto">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
             {items.map((item, index) => (
               <CardComponent
@@ -338,7 +343,7 @@ const EntityList = <T,>({
           <div ref={loadMoreRef} className="flex h-6 w-full items-center justify-center">
             {loadingMore && <Spin size="small" />}
           </div>
-        </>
+        </div>
       )}
       <ModifyModalComponent
         visible={isModalVisible}

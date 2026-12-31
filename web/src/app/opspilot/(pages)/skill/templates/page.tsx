@@ -76,31 +76,34 @@ export default function SkillTemplatesPage() {
   };
 
   return (
-    <div className="flex min-h-0 w-full flex-col">
-      <ListPageHeader
-        title={t('skill.templatesTitle')}
-        description={t('skill.templatesDescription')}
-        filters={(
-          <KeywordSearch
-            live
-            className="w-60"
-            aria-label={t('skill.searchTemplates')}
-            placeholder={t('skill.searchTemplates')}
-            allowClear
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        )}
-        actions={(
-          <Button
-            icon={<ReloadOutlined />}
-            aria-label={t('common.refresh')}
-            loading={catalog.status === 'loading'}
-            onClick={() => setRefreshKey((value) => value + 1)}
-          />
-        )}
-      />
-      <SkillViewSwitcher value="templates" />
+    <div className="flex h-[var(--custom-height,calc(100vh-82px))] min-h-0 w-full flex-col overflow-hidden">
+      <div className="shrink-0">
+        <ListPageHeader
+          title={t('skill.templatesTitle')}
+          description={t('skill.templatesDescription')}
+          filters={(
+            <KeywordSearch
+              live
+              className="w-60"
+              aria-label={t('skill.searchTemplates')}
+              placeholder={t('skill.searchTemplates')}
+              allowClear
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          )}
+          actions={(
+            <Button
+              icon={<ReloadOutlined />}
+              aria-label={t('common.refresh')}
+              loading={catalog.status === 'loading'}
+              onClick={() => setRefreshKey((value) => value + 1)}
+            />
+          )}
+        />
+        <SkillViewSwitcher value="templates" />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
       {catalog.status === 'loading' ? <CardGridSkeleton count={4} className={GRID_CLASS} /> : catalog.status === 'error' ? (
         <Alert
           type="error"
@@ -136,6 +139,7 @@ export default function SkillTemplatesPage() {
           ))}
         </div>
       )}
+      </div>
     </div>
   );
 }

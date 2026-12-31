@@ -444,7 +444,7 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
             />
           </Form.Item>
           <div className="mb-6">
-            <div className="mb-2 text-[14.5px] font-semibold text-[var(--color-text-1)]">
+            <div className="mb-2 text-[15px] font-semibold text-[var(--color-text-1)]">
               {t('system.channel.imNotificationPage.fieldMappingTitle')}
             </div>
             <div className="mb-5 text-[13px] text-[var(--color-text-3)]">

@@ -193,6 +193,40 @@ describe('resolveTableDimensions', () => {
     })).toBe(true);
   });
 
+  it('copies a height-limited parent once its rows overflow it', () => {
+    expect(shouldCopyParentHeight({
+      scrollY: undefined,
+      hasPagination: true,
+      flexGrow: 0,
+      slack: -729,
+      locked: false,
+      suppressed: false,
+    })).toBe(true);
+  });
+
+  it('copies when a filled table overflows a height-limited parent', () => {
+    expect(shouldCopyParentHeight({
+      scrollY: undefined,
+      hasPagination: true,
+      flexGrow: 0,
+      slack: 0,
+      overflow: 729,
+      locked: false,
+      suppressed: false,
+    })).toBe(true);
+  });
+
+  it('does not treat a one-pixel measurement miss as an imposed parent', () => {
+    expect(shouldCopyParentHeight({
+      scrollY: undefined,
+      hasPagination: true,
+      flexGrow: 0,
+      slack: -2,
+      locked: false,
+      suppressed: false,
+    })).toBe(false);
+  });
+
   it('stops copying after a parent grew, and ignores an explicit scroll.y', () => {
     expect(shouldCopyParentHeight({
       scrollY: undefined,

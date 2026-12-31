@@ -22,7 +22,7 @@ describe('对象页左侧类型栏', () => {
     expect(page).toContain("t('monitor.object.editType')");
     expect(page).toContain("t('monitor.object.deleteType')");
     expect(tree).toContain('toolbarActions');
-    expect(tree).toContain('size="small"');
+    expect(tree).not.toContain('size="small"');
   });
 
   it('一层类型按列表展示，去掉树缩进和展开箭头', () => {
