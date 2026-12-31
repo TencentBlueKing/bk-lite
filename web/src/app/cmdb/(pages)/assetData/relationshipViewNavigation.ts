@@ -1,6 +1,62 @@
 export const DEFAULT_RELATIONSHIP_TAB = 'list';
 
+export const RELATIONSHIP_SEGMENTED_TABS = ['list', 'topo'] as const;
+
+export const RELATIONSHIP_SPECIALTY_TABS = [
+  'network',
+  'ipam',
+  'appOverview',
+  'serviceTree',
+  'rackView',
+  'roomView',
+] as const;
+
 export type RelationshipWidgetStatus = 'unavailable' | 'loading' | 'ready';
+
+export function relationshipSegmentedTabs(): readonly string[] {
+  return RELATIONSHIP_SEGMENTED_TABS;
+}
+
+export function buildAllowedRelationshipTabs(input: {
+  themes: readonly string[];
+  modelId: string;
+}): string[] {
+  const tabs: string[] = [...RELATIONSHIP_SEGMENTED_TABS];
+  if (input.themes.includes('network')) {
+    tabs.push('network');
+  }
+  if (input.themes.includes('ipam')) {
+    tabs.push('ipam');
+  }
+  if (input.themes.includes('app_overview')) {
+    tabs.push('appOverview');
+  }
+  if (input.themes.includes('service_tree') && input.modelId === 'system') {
+    tabs.push('serviceTree');
+  }
+  if (input.modelId === 'rack') {
+    tabs.push('rackView');
+  }
+  if (input.modelId === 'server_room') {
+    tabs.push('roomView');
+  }
+  return tabs;
+}
+
+export function isRelationshipSpecialtyTab(tab: string): boolean {
+  return (RELATIONSHIP_SPECIALTY_TABS as readonly string[]).includes(tab);
+}
+
+export function shouldShowRelationshipSegmented(activeTab: string): boolean {
+  return (RELATIONSHIP_SEGMENTED_TABS as readonly string[]).includes(activeTab);
+}
+
+export function shouldShowRelationshipHeader(input: {
+  activeTab: string;
+  themesLoadError: boolean;
+}): boolean {
+  return shouldShowRelationshipSegmented(input.activeTab) || input.themesLoadError;
+}
 
 interface SearchParamsLike {
   toString: () => string;

@@ -48,6 +48,9 @@ describe('CMDB public widget host isolation', () => {
     const relationshipsSource = readSource(
       '../../(pages)/assetData/detail/relationships/page.tsx',
     );
+    const relationshipNavigationSource = readSource(
+      '../../(pages)/assetData/relationshipViewNavigation.ts',
+    );
     const monitorPolicyPage = readSource(
       '../../(pages)/assetData/detail/monitorPolicy/page.tsx',
     );
@@ -87,9 +90,10 @@ describe('CMDB public widget host isolation', () => {
     expect(relationshipsSource).not.toContain('PublicRoom3DSlot');
     expect(relationshipsSource).not.toContain("value: 'networkStatusTopology'");
     expect(relationshipsSource).not.toContain("value: 'room3D'");
-    expect(relationshipsSource).toContain("value: 'serviceTree'");
+    expect(relationshipsSource).toContain("activeTab === 'serviceTree'");
     expect(relationshipsSource).toContain('<ServiceTree');
-    expect(relationshipsSource).toContain("themes.includes('service_tree')");
+    expect(relationshipNavigationSource).toContain("themes.includes('service_tree')");
+    expect(relationshipNavigationSource).toContain("'serviceTree'");
     expect(relationshipsSource).not.toContain(
       "useAppWidget('ops-analysis.application3D')",
     );

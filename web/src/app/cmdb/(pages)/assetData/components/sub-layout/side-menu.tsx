@@ -9,7 +9,7 @@ import { useInstanceApi } from '@/app/cmdb/api';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { usePathname, useSearchParams, useRouter } from 'next/navigation';
 import {
-  ArrowLeftOutlined, ApartmentOutlined, AppstoreOutlined, HddOutlined,
+  ArrowLeftOutlined, ApartmentOutlined, AppstoreOutlined, BranchesOutlined, HddOutlined,
 } from '@ant-design/icons';
 import { MenuItem } from '@/types/index';
 import { useTranslation } from '@/utils/i18n';
@@ -48,7 +48,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
   const modelId = searchParams.get('model_id');
   const { setSelectedAssoId, assoInstances, assoTypes } = useRelationships();
 
-  // 左侧快捷入口：网络拓扑 / 应用拓扑 / 机房视图 / 机柜视图，直达关联关系页对应子视图（缩短操作路径）
+  // 左侧快捷入口：网络拓扑 / 应用拓扑 / 服务树 / 机房视图 / 机柜视图，直达关联关系页对应子视图（缩短操作路径）
   const { getTopoThemes } = useInstanceApi();
   const { t } = useTranslation();
   const [themes, setThemes] = useState<string[]>([]);
@@ -72,6 +72,9 @@ const SideMenu: React.FC<SideMenuProps> = ({
     }
     if (themes.includes('app_overview')) {
       list.push({ tab: 'appOverview', title: t('Model.applicationResourceOverview'), icon: <ApartmentOutlined /> });
+    }
+    if (themes.includes('service_tree') && modelId === 'system') {
+      list.push({ tab: 'serviceTree', title: t('Model.serviceTree'), icon: <BranchesOutlined /> });
     }
     if (modelId === 'server_room') {
       list.push({ tab: 'roomView', title: t('Model.roomLayout'), icon: <AppstoreOutlined /> });
