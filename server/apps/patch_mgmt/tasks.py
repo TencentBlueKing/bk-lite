@@ -387,7 +387,24 @@ def execute_governance_task(self, task_id: int) -> None:
             logger.error("[execute_governance_task] 任务不存在: task_id=%s", task_id)
             return
 
-    reconcile_stale_history(limit=1000, target_ids=task.target_list)
+    targets = {target.id: target for target in PatchTarget.objects.filter(pk__in=task.target_list or [])}
+    if task.status == GovernanceTaskStatus.PENDING:
+        # 先建齐主机记录再对账：对账可能触发自动重启，重启任务要看得到本任务才会等待。
+        recorded_ids = set(GovernanceTaskHost.objects.filter(task=task).values_list("target_id", flat=True))
+        for target_id in dict.fromkeys(task.target_list or []):
+            if target_id in recorded_ids:
+                continue
+            target = targets.get(target_id)
+            GovernanceTaskHost.objects.create(
+                task=task,
+                target_id=target_id,
+                target_name=target.name if target else "",
+                target_ip=target.ip if target else "",
+                stage="waiting",
+                stage_color="default",
+            )
+
+    reconcile_stale_history(limit=1000, target_ids=task.target_list, continue_chain=True)
     task.refresh_from_db()
     if task.status not in (GovernanceTaskStatus.PENDING,):
         logger.info(
@@ -413,24 +430,13 @@ def execute_governance_task(self, task_id: int) -> None:
         len(task.target_list or []),
     )
 
-    targets = {target.id: target for target in PatchTarget.objects.filter(pk__in=task.target_list or [])}
     existing_hosts = {host.target_id: host for host in GovernanceTaskHost.objects.filter(task=task)}
     soft_limit, hard_limit = get_host_task_limits(task.task_type)
     dispatched = 0
 
     for target_id in task.target_list or []:
         target = targets.get(target_id)
-        host = existing_hosts.get(target_id)
-        if host is None:
-            host = GovernanceTaskHost.objects.create(
-                task=task,
-                target_id=target_id,
-                target_name=target.name if target else "",
-                target_ip=target.ip if target else "",
-                stage="waiting",
-                stage_color="default",
-            )
-            existing_hosts[target_id] = host
+        host = existing_hosts[target_id]
 
         if target is None:
             GovernanceTaskHost.objects.filter(pk=host.pk, stage="waiting").update(
@@ -479,7 +485,8 @@ def execute_governance_task(self, task_id: int) -> None:
 @shared_task(max_retries=0)
 def execute_governance_host(task_id: int, target_id: int) -> None:
     """执行治理任务中的一台主机；不自动重试有副作用的操作。"""
-    from apps.patch_mgmt.constants import GovernanceTaskStatus
+    from apps.patch_mgmt.config import DISPATCH_TIMEOUT, get_host_task_limits
+    from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost
     from apps.patch_mgmt.services.patch_execution_service import finalize_governance_task, handle_host_execution_timeout, run_governance_host
     from apps.patch_mgmt.utils.i18n import patch_message
@@ -511,6 +518,14 @@ def execute_governance_host(task_id: int, target_id: int) -> None:
             )
             return
 
+        is_window = task.execution_mode == "window"
+        is_follow_up = task.parent_task_id is not None
+        # 自动重启和验证是上一步的延续，先于还没开始的窗口任务；其余按创建先后。
+        ahead = Q(task__created_at__lt=task.created_at) | Q(task__created_at=task.created_at, task_id__lt=task.id)
+        if is_follow_up:
+            ahead &= ~Q(stage="waiting", task__execution_mode="window", task__parent_task__isnull=True)
+        elif is_window:
+            ahead |= Q(task__parent_task__isnull=False)
         blocking = (
             GovernanceTaskHost.objects.filter(
                 target_id=target_id,
@@ -522,19 +537,37 @@ def execute_governance_host(task_id: int, target_id: int) -> None:
                     "completed",
                     "failed",
                     "cancelled",
-                    "pending_reboot",
                     "reboot_failed",
                     "pending_confirmation",
                 )
             )
-            .filter(Q(task__created_at__lt=task.created_at) | Q(task__created_at=task.created_at, task_id__lt=task.id))
+            # 安装任务的待重启是在等用户；重启任务的待重启表示主机正在重启，仍算忙。
+            .exclude(Q(stage="pending_reboot") & ~Q(task__task_type=GovernanceTaskType.REBOOT))
+            .filter(ahead)
             .exists()
         )
         if blocking:
-            if task.execution_mode == "window" and (not task.execution_window_end or timezone.now() <= task.execution_window_end):
-                execute_governance_host.apply_async(args=[task.id, target_id], countdown=10)
+            retry_seconds = 10
+            now = timezone.now()
+            can_wait = is_window and (not task.execution_window_end or now <= task.execution_window_end)
+            if is_follow_up:
+                # 赶在派发超时之前放弃，让记录写明是主机忙。
+                can_wait = GovernanceTaskHost.objects.filter(
+                    task=task,
+                    target_id=target_id,
+                    stage="waiting",
+                    created_at__gt=now - timedelta(seconds=DISPATCH_TIMEOUT - retry_seconds),
+                ).exists()
+            if can_wait:
+                soft_limit, hard_limit = get_host_task_limits(task.task_type)
+                execute_governance_host.apply_async(
+                    args=[task.id, target_id],
+                    countdown=retry_seconds,
+                    soft_time_limit=soft_limit,
+                    time_limit=hard_limit,
+                )
                 logger.info(
-                    "[execute_governance_host] 主机忙，窗口任务稍后重试 task_id=%s target_id=%s",
+                    "[execute_governance_host] 主机忙，稍后重试 task_id=%s target_id=%s",
                     task.id,
                     target_id,
                 )
@@ -870,7 +903,8 @@ def verify_pending_reboot_hosts() -> None:
         if wait_duration < min_wait:
             continue
 
-        if not _claim_pending_reboot_host(host, now):
+        # 逐台探测可能很久，租约要从认领这台主机时算起。
+        if not _claim_pending_reboot_host(host, timezone.now()):
             continue
 
         recovered = False

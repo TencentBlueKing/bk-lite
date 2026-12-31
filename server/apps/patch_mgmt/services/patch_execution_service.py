@@ -78,6 +78,7 @@ WINDOWS_PATCH_STAGE_DIR = "C:/Windows/Temp/bk-lite-patches"
 WINDOWS_OFFLINE_CATALOG_PATH = f"{WINDOWS_PATCH_STAGE_DIR}/{WINDOWS_OFFLINE_CATALOG_NAME}"
 ANSIBLE_TASK_POLL_INTERVAL_SECONDS = 1
 ANSIBLE_TASK_QUERY_TIMEOUT_SECONDS = 30
+BOOT_MARKER_RETRY_INTERVAL_SECONDS = 5
 ANSIBLE_ADHOC_MAX_TIMEOUT_SECONDS = 3600
 # Linux 常见的单参数上限为 128 KiB；保留一半余量给执行器和系统环境差异。
 LINUX_ASSESS_COMMAND_MAX_BYTES = 64 * 1024
@@ -2290,12 +2291,17 @@ def _read_boot_marker(
     return marker
 
 
-def _store_host_boot_marker(host: GovernanceTaskHost, execution_id: str) -> None:
+def _store_host_boot_marker(host: GovernanceTaskHost, execution_id: str, attempts: int = 1) -> None:
     """把当前启动标识写到主机记录，供之后判断是否已经重启。"""
     target = PatchTarget.objects.filter(pk=host.target_id).first()
     if target is None:
         return
     marker = _read_boot_marker(target, execution_id)
+    for attempt in range(2, attempts + 1):
+        if marker:
+            break
+        time.sleep(BOOT_MARKER_RETRY_INTERVAL_SECONDS)
+        marker = _read_boot_marker(target, f"{execution_id}:{attempt}")
     if not marker:
         return
     GovernanceTaskHost.objects.filter(pk=host.pk).update(boot_marker_before=marker, updated_at=timezone.now())
@@ -3188,7 +3194,7 @@ def _record_install_reboot_result(
             exit_code=exit_code,
             reason=f"安装完成，检测到需要重启（{check_reason}）",
         ):
-            _store_host_boot_marker(host, f"install-marker:{host.task_id}:{host.target_id}")
+            _store_host_boot_marker(host, f"install-marker:{host.task_id}:{host.target_id}", attempts=3)
         return
     if reboot_required is False:
         _record_host_result(
@@ -3208,7 +3214,7 @@ def _record_install_reboot_result(
         failed_stage="reboot_check",
         error_code="reboot_requirement_unknown",
     ):
-        _store_host_boot_marker(host, f"install-marker:{host.task_id}:{host.target_id}")
+        _store_host_boot_marker(host, f"install-marker:{host.task_id}:{host.target_id}", attempts=3)
 
 
 def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id: str, timeout: int) -> None:
