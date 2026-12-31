@@ -1,6 +1,6 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({
@@ -15,12 +15,30 @@ vi.mock('@/console-layout', () => ({
   useConsoleLayout: () => ({ layout: chromeLayout, setLayout }),
 }));
 
+const post = vi.fn();
+
+vi.mock('@/context/userInfo', () => ({
+  useUserInfoContext: () => ({ userId: 'user-1' }),
+}));
+
+vi.mock('@/utils/request', () => ({
+  default: () => ({ post }),
+}));
+
 import LayoutSwitcher, { LayoutSwitcherPanel, getLayoutPanelPosition } from '../layoutSwitcher';
+
+beforeEach(() => {
+  post.mockResolvedValue({ result: true });
+});
 
 afterEach(() => {
   cleanup();
   chromeLayout = 'classic';
   setLayout.mockClear();
+  post.mockReset();
+  post.mockResolvedValue({ result: true });
+  window.localStorage.removeItem('console-chrome-layout');
+  window.localStorage.removeItem('console-chrome-layout-owner');
 });
 
 describe('LayoutSwitcher', () => {
@@ -46,7 +64,19 @@ describe('LayoutSwitcher', () => {
     render(<LayoutSwitcherPanel onApplied={onApplied} />);
     fireEvent.click(screen.getByText('common.layoutAppTop'));
     expect(setLayout).toHaveBeenCalledWith('app-top');
+    expect(window.localStorage.getItem('console-chrome-layout')).toBe('app-top');
+    expect(window.localStorage.getItem('console-chrome-layout-owner')).toBe('user-1');
+    expect(post).toHaveBeenCalledWith('/console_mgmt/user_preferences/console_layout/', { layout: 'app-top' });
     expect(onApplied).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the new layout when saving the preference fails', async () => {
+    post.mockRejectedValue(new Error('save failed'));
+    render(<LayoutSwitcherPanel />);
+    fireEvent.click(screen.getByText('common.layoutAppTop'));
+    expect(setLayout).toHaveBeenCalledWith('app-top');
+    await Promise.resolve();
+    expect(setLayout).toHaveBeenCalledTimes(1);
   });
 
   it('places the picker to the left of the dropdown so the menu does not cover it', () => {

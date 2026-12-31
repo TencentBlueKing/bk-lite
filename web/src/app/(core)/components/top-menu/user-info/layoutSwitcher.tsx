@@ -4,7 +4,10 @@ import React from 'react';
 import { RightOutlined } from '@ant-design/icons';
 import { useConsoleLayout } from '@/console-layout';
 import type { ConsoleChromeLayout } from '@/console-layout';
+import { persistConsoleChromeLayout } from '@/console-layout/storage';
+import { useUserInfoContext } from '@/context/userInfo';
 import { useTranslation } from '@/utils/i18n';
+import useApiClient from '@/utils/request';
 
 const LayoutPreview = ({ variant }: { variant: ConsoleChromeLayout }) => {
   if (variant === 'classic') {
@@ -75,10 +78,14 @@ interface LayoutSwitcherPanelProps {
 export const LayoutSwitcherPanel = ({ onApplied }: LayoutSwitcherPanelProps) => {
   const { t } = useTranslation();
   const { layout, setLayout } = useConsoleLayout();
+  const { userId } = useUserInfoContext();
+  const { post } = useApiClient();
 
   const apply = (next: ConsoleChromeLayout) => {
     setLayout(next);
+    persistConsoleChromeLayout(next, userId || undefined);
     onApplied?.();
+    void post('/console_mgmt/user_preferences/console_layout/', { layout: next }).catch(() => undefined);
   };
 
   return (

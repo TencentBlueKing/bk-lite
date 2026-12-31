@@ -337,6 +337,7 @@ class TestLoginInfoView:
         assert data["data"]["username"] == "alice"
         assert data["data"]["is_superuser"] is True
         assert data["data"]["active_group_id"] is None
+        assert data["data"]["console_layout"] is None
 
     def test_returns_auditor_flag_without_superuser(self):
         user = MagicMock(
