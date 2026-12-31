@@ -1212,11 +1212,13 @@ def start_login_auth(request):
             return JsonResponse({"result": False, "message": "Login auth binding not found"}, status=404)
 
         browser_binding_token = create_browser_binding_token()
+        redirect_uri = get_login_auth_callback_uri(request=request, redirect_origin=redirect_origin)
         auth_request = create_auth_request(
             binding_id=binding.id,
             provider_key=binding.integration_instance.provider_key,
             callback_url=callback_url,
             redirect_origin=redirect_origin,
+            redirect_uri=redirect_uri,
             legacy_external_callback_url=legacy_external_callback_url,
             legacy_third_login_code=legacy_third_login_code,
             browser_binding_token=browser_binding_token,
@@ -1228,7 +1230,7 @@ def start_login_auth(request):
             callback_url=callback_url,
         )
         redirect_kwargs = {
-            "redirect_uri": get_login_auth_callback_uri(request=request, redirect_origin=redirect_origin),
+            "redirect_uri": redirect_uri,
             "state": state,
         }
         if login_channel:
@@ -1431,10 +1433,11 @@ def login_auth_callback(request):
 
     try:
         client = SystemMgmt()
+        stored_redirect_uri = (auth_request.get("redirect_uri") or "").strip()
         result = client.login_with_binding(
             state_payload["binding_id"],
             code,
-            redirect_uri=get_login_auth_callback_uri(request=request, redirect_origin=redirect_origin),
+            redirect_uri=stored_redirect_uri or get_login_auth_callback_uri(request=request, redirect_origin=redirect_origin),
         )
     except Exception as e:
         logger.error(f"Login auth callback error: {e}")

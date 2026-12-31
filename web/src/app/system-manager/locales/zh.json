@@ -2059,7 +2059,7 @@
       "imGroupUserMappingRequirement": "已完成用户同步，并建立 BK-Lite 用户与平台账号的映射。",
       "imGroupFeishuPermissionHint": "飞书应用需启用机器人，并授权 im:chat:create、im:chat（或 im:chat:read）、im:chat.members:write_only、im:message:send_as_bot 和 im:chat:operate_as_owner。",
       "imGroupWeComPermissionHint": "企业微信自建应用需具备应用群聊能力，参与者必须是企业内部成员。",
-      "imGroupTeamsPermissionHint": "Entra 应用需登记平台回调地址，并具备读用户、建群、拉人和发消息权限。发消息使用的委托工作账号须允许无 MFA 的资源所有者密码授权。",
+      "imGroupTeamsPermissionHint": "Entra 应用需登记平台回调地址。登录需委托权限 User.Read；用户同步需应用程序权限 User.Read.All；事故建群需应用程序权限 Chat.Create 和 ChatMember.ReadWrite.All；确认已有群需应用程序权限 Chat.ReadBasic.All；发消息需委托权限 User.Read 和 ChatMessage.Send。发消息使用的委托工作账号须允许无 MFA 的资源所有者密码授权。",
       "imGroupCheckHint": "能力检查为可选诊断，不会创建群聊或发送消息，也不会影响 Incident 选择该渠道。",
       "checkGroupCapability": "检查群协作能力",
       "checkGroupCapabilitySuccess": "群协作基础能力检查通过",

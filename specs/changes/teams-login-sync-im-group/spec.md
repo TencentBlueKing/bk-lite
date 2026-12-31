@@ -24,7 +24,8 @@ Status: done
 
 - 包仍放在 `enterprise/server/apps/system_mgmt/enterprise/providers/builtin/teams/`。社区 builtin 不含 `teams`。社区 loader 继续在企业 overlay 存在时扫描该包。
 - 基础连接字段变更时重置 `login_auth`、`user_sync`、`im_notification`、`im_group`。
-- 登录走授权码，不走委托通知账号，不做 Tab SSO / JSAPI。授权地址使用实例 `tenant_id`，不用 `common`。默认授权地址 `https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/authorize`。回调沿用现有 `get_login_auth_callback_uri`。Entra 换票需要与授权时相同的 `redirect_uri`；登录回调把该值传给 `authenticate`。
+- 基础连接 `tenant_id` 必须是目录 GUID。域名、`common` 等非 GUID 在配置校验阶段拒绝。
+- 登录走授权码，不走委托通知账号，不做 Tab SSO / JSAPI。授权地址使用实例 `tenant_id`，不用 `common`。默认授权地址 `https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/authorize`。启动登录时把当时算出的完整 `redirect_uri` 写入认证请求；回调复用该值再传给 `authenticate`，不按回调请求 Host 重算。
 - 登录成功后读取当前用户。稳定身份是 Graph `id`。默认外部匹配字段 `id`。Guest、`#EXT#`、个人账号和租户不匹配一律拒绝。未匹配用户沿用绑定默认拒绝，不自动建号。
 - 用户同步复用现有目录 Member 列表。`list_departments` 返回空列表。用户不带下级 `department_ids`。同步表单声明 `root_scope`，`input_mode` 为 `manual_input`；适配器 `resolve_root_scope_value` 固定返回 `__local_root__`。缺字段不得回落到 `department_select`。
 - 同步用户对象带 `id`、`user_id`（同 Graph `id`）、`name`、`mail`、`email`（同 `mail`）、`userPrincipalName`、`mobile`。用户名默认映射 Graph `id`。账号关联拉人继续只服务 IM 映射，不创建平台用户。
@@ -34,7 +35,7 @@ Status: done
 - 前端登录页、集成中心、用户同步和事故协同按现有 manifest / 通道列表出入口，不新做 Teams 专用页面。
 - 日志沿用现有 Teams 稳定模板；不得记录密钥、密码、token、授权码或响应正文。
 
-Entra 应用需登记平台回调地址，并具备登录读用户、列目录用户、建群、拉人和发消息所需权限。委托账号仍须允许无 MFA 的 ROPC，供发消息使用。
+Entra 应用需登记平台回调地址。登录需委托权限 `User.Read`；用户同步需应用程序权限 `User.Read.All`；事故建群需应用程序权限 `Chat.Create` 和 `ChatMember.ReadWrite.All`；确认已有群需应用程序权限 `Chat.ReadBasic.All`；发消息需委托权限 `User.Read` 和 `ChatMessage.Send`。委托账号仍须允许无 MFA 的 ROPC，供发消息使用。
 
 ## Testing Decisions
 

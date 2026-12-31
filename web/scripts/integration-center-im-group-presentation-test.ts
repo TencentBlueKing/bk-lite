@@ -40,6 +40,11 @@ assert.match(zh.system.integrationCenter.imGroupFeishuPermissionHint, /im:messag
 assert.match(detailPage, /provider_key === 'teams'/);
 assert.match(zh.system.integrationCenter.imGroupTeamsPermissionHint, /Entra/);
 assert.match(en.system.integrationCenter.imGroupTeamsPermissionHint, /Entra/);
+for (const scope of ["User.Read", "User.Read.All", "Chat.Create", "ChatMember.ReadWrite.All", "Chat.ReadBasic.All", "ChatMessage.Send"]) {
+  const pattern = new RegExp(scope.replaceAll(".", "\\."));
+  assert.match(zh.system.integrationCenter.imGroupTeamsPermissionHint, pattern);
+  assert.match(en.system.integrationCenter.imGroupTeamsPermissionHint, pattern);
+}
 assert.equal(en.system.integrationCenter.checkGroupCapability, 'Check group collaboration');
 
 console.log('IM group integration-center presentation contract passed');

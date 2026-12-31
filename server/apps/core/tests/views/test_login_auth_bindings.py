@@ -252,6 +252,7 @@ class TestLoginAuthBindingViews:
             redirect_uri="https://app.example.com/api/v1/core/api/login_auth/callback/",
             state=mock_build_redirect.call_args.kwargs["state"],
         )
+        assert mock_create_auth_request.call_args.kwargs["redirect_uri"] == ("https://app.example.com/api/v1/core/api/login_auth/callback/")
         assert response.status_code == 200
         assert data["result"] is True
         assert data["data"] == {
@@ -787,6 +788,55 @@ class TestLoginAuthBindingViews:
     @patch("apps.core.views.index_view.parse_auth_request_state")
     @patch("apps.core.views.index_view.SystemMgmt")
     @patch("apps.core.views.index_view.update_auth_request_status")
+    def test_login_auth_callback_reuses_start_redirect_uri_when_host_differs(
+        self,
+        mock_update_status,
+        mock_system_mgmt,
+        mock_parse_state,
+        mock_get_auth_request,
+    ):
+        from apps.core.views.index_view import login_auth_callback
+
+        start_redirect_uri = "https://app.example.com/api/v1/core/api/login_auth/callback/"
+        mock_parse_state.return_value = {
+            "auth_request_id": "auth-1",
+            "binding_id": 5,
+            "callback_url": "/console",
+        }
+        auth_request, origin_browser_token, _other_browser_token = self._make_bound_auth_request()
+        auth_request["redirect_uri"] = start_redirect_uri
+        mock_get_auth_request.return_value = auth_request
+        mock_system_mgmt.return_value.login_with_binding.return_value = {
+            "result": True,
+            "data": {
+                "id": 9,
+                "username": "teams-user",
+                "token": "binding-token",
+                "locale": "en",
+                "timezone": "Asia/Shanghai",
+            },
+        }
+
+        request = RequestFactory().get(
+            "/api/v1/core/api/login_auth/callback/?state=signed&code=auth-code",
+            HTTP_HOST="internal-api.test",
+        )
+        request.COOKIES["bklite_login_auth_browser_auth-1"] = origin_browser_token
+        response = login_auth_callback(request)
+
+        mock_system_mgmt.return_value.login_with_binding.assert_called_once_with(
+            5,
+            "auth-code",
+            redirect_uri=start_redirect_uri,
+        )
+        self._assert_callback_redirect(response, "success", "认证已完成，可返回原页面继续。")
+        mock_update_status.assert_called_once()
+        assert response.cookies["bklite_token"].value == "binding-token"
+
+    @patch("apps.core.views.index_view.get_auth_request")
+    @patch("apps.core.views.index_view.parse_auth_request_state")
+    @patch("apps.core.views.index_view.SystemMgmt")
+    @patch("apps.core.views.index_view.update_auth_request_status")
     def test_login_auth_callback_redirects_to_stored_result_path(
         self,
         mock_update_status,
@@ -1316,6 +1366,24 @@ class TestLoginAuthRequestService:
             # cache 中能读出(后续 login_auth_callback 依赖此字段做回跳拼接)
             cached = service.get_auth_request(auth_request["auth_request_id"])
             assert cached["redirect_origin"] == "http://bk.test:3000"
+
+    def test_create_auth_request_stores_start_redirect_uri_in_cache(self):
+        service = _load_login_auth_request_service()
+        fake_cache = FakeCache()
+        start_redirect_uri = "https://app.example.com/api/v1/core/api/login_auth/callback/"
+
+        with patch.object(service, "cache", fake_cache):
+            auth_request = service.create_auth_request(
+                binding_id=12,
+                provider_key="teams",
+                callback_url="/console",
+                browser_binding_token=service.create_browser_binding_token(),
+                redirect_uri=start_redirect_uri,
+            )
+
+            assert auth_request["redirect_uri"] == start_redirect_uri
+            cached = service.get_auth_request(auth_request["auth_request_id"])
+            assert cached["redirect_uri"] == start_redirect_uri
 
     def test_create_auth_request_stores_legacy_external_callback_data(self):
         service = _load_login_auth_request_service()
