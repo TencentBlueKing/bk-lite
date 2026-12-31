@@ -2,12 +2,15 @@ import json
 from unittest.mock import patch
 
 import pytest
+from django.test import Client
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from apps.base.models import UserAPISecret
 from apps.console_mgmt.models import UserPreference
 from apps.console_mgmt.services.user_preference import ACTIVE_GROUP, CONSOLE_LAYOUT, read_active_group_id, read_console_layout
 from apps.core.views import index_view
 from apps.system_mgmt.models import Group
+from apps.system_mgmt.models import User as SystemUser
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
@@ -233,6 +236,85 @@ class TestLoginInfoPreference:
         assert resp.status_code == 403
         row = UserPreference.objects.get(username=user.username, domain=user.domain, key=CONSOLE_LAYOUT)
         assert row.content == {"layout": "classic"}
+
+
+def _enable_api_auth_middleware(settings):
+    settings.MIDDLEWARE = (
+        "django.contrib.sessions.middleware.SessionMiddleware",
+        "django.contrib.auth.middleware.AuthenticationMiddleware",
+        "apps.core.middlewares.api_middleware.APISecretMiddleware",
+        "apps.core.middlewares.auth_middleware.AuthMiddleware",
+    )
+
+
+def _issue_api_key(user):
+    SystemUser.objects.create(
+        username=user.username,
+        domain=user.domain,
+        display_name=user.username,
+        email=f"{user.username}@example.com",
+        group_list=[1],
+    )
+    secret = UserAPISecret.generate_api_secret()
+    UserAPISecret.objects.create(
+        username=user.username,
+        domain=user.domain,
+        team=1,
+        api_secret=UserAPISecret.hash_api_secret(secret),
+    )
+    return secret
+
+
+class TestApiAuthorizationPreference:
+    def test_api_authorization不读取布局(self, make_client, settings):
+        _enable_api_auth_middleware(settings)
+        user, _ = make_client("alice")
+        secret = _issue_api_key(user)
+        UserPreference.objects.create(
+            username=user.username,
+            domain=user.domain,
+            key=CONSOLE_LAYOUT,
+            content={"layout": "classic"},
+        )
+
+        resp = Client().get("/api/v1/core/api/login_info/", HTTP_API_AUTHORIZATION=secret)
+
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert "console_layout" not in data
+        assert "active_group_id" not in data
+        assert UserPreference.objects.get(username=user.username, domain=user.domain, key=CONSOLE_LAYOUT).content == {"layout": "classic"}
+
+    def test_api_authorization不更新布局(self, make_client, settings):
+        _enable_api_auth_middleware(settings)
+        user, _ = make_client("alice")
+        secret = _issue_api_key(user)
+        UserPreference.objects.create(
+            username=user.username,
+            domain=user.domain,
+            key=CONSOLE_LAYOUT,
+            content={"layout": "classic"},
+        )
+
+        resp = Client().post(
+            f"{BASE}console_layout/",
+            data=json.dumps({"layout": "app-top"}),
+            content_type="application/json",
+            HTTP_API_AUTHORIZATION=secret,
+        )
+
+        assert resp.status_code == 403
+        row = UserPreference.objects.get(username=user.username, domain=user.domain, key=CONSOLE_LAYOUT)
+        assert row.content == {"layout": "classic"}
+
+    def test_无效api_authorization被拒绝(self, make_client, settings):
+        _enable_api_auth_middleware(settings)
+        user, _ = make_client("alice")
+        _issue_api_key(user)
+
+        resp = Client().get("/api/v1/core/api/login_info/", HTTP_API_AUTHORIZATION="invalid-api-key")
+
+        assert resp.status_code == 403
 
 
 class TestSaveConsoleLayout:

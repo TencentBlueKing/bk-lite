@@ -129,10 +129,12 @@ def delete_preferences_for_accounts(accounts):
 
 
 def preference_visible(request):
-    """API Key（external token）不读取偏好。没有 token 的控制台会话要读。"""
+    """API Key 不读取偏好。没有 token 的控制台会话要读。"""
     from apps.core.services.legacy_third_login_service import extract_bearer_token
     from apps.system_mgmt.utils.login_session import TOKEN_USE_EXTERNAL, decode_claims
 
+    if getattr(request, "api_pass", False):
+        return False
     token = extract_bearer_token(request)
     if not token:
         return True
