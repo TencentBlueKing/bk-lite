@@ -28,11 +28,16 @@ import PermissionWrapper from '@/components/permission';
 import { useRelationships } from '@/app/cmdb/context/relationships';
 import usePermissions from '@/hooks/usePermissions';
 import {
+  buildAllowedRelationshipTabs,
   buildRelationshipTabHref,
   DEFAULT_RELATIONSHIP_TAB,
   isAllowedRelationshipTab,
+  isRelationshipSpecialtyTab,
   normalizeRelationshipTab,
   relationshipGatesSettled,
+  relationshipSegmentedTabs,
+  shouldShowRelationshipHeader,
+  shouldShowRelationshipSegmented,
 } from '../../relationshipViewNavigation';
 import {
   RACK_ROOM_ASSET_PERMISSION_PATH,
@@ -86,30 +91,16 @@ const Ralationships = () => {
       }));
   }, [modelId, themesReloadKey]);
 
-  const segmentedOptions = [
-    { label: t('list'), value: 'list' },
-    { label: t('topo'), value: 'topo' },
-    ...(themes.includes('network')
-      ? [{ label: t('Model.networkTopo'), value: 'network' }]
-      : []),
-    ...(themes.includes('ipam')
-      ? [{ label: t('Model.ipView'), value: 'ipam' }]
-      : []),
-    ...(themes.includes('app_overview')
-      ? [{ label: t('Model.applicationResourceOverview'), value: 'appOverview' }]
-      : []),
-    ...(themes.includes('service_tree') && modelId === 'system'
-      ? [{ label: t('Model.serviceTree'), value: 'serviceTree' }]
-      : []),
-    ...(modelId === 'rack'
-      ? [{ label: t('Model.rackElevation'), value: 'rackView' }]
-      : []),
-    ...(modelId === 'server_room'
-      ? [{ label: t('Model.roomLayout'), value: 'roomView' }]
-      : []),
-  ];
+  const segmentedTabLabels: Record<string, string> = {
+    list: t('list'),
+    topo: t('topo'),
+  };
+  const segmentedOptions = relationshipSegmentedTabs().map((tab) => ({
+    label: segmentedTabLabels[tab],
+    value: tab,
+  }));
 
-  const allowedTabs = segmentedOptions.map((option) => option.value);
+  const allowedTabs = buildAllowedRelationshipTabs({ themes, modelId });
   const gatesSettled = relationshipGatesSettled({
     themesReady,
     widgetStatus: 'ready',
@@ -142,66 +133,68 @@ const Ralationships = () => {
     assoListRef.current?.showRelateModal();
   };
 
-  const isCanvasTab = [
-    'network',
-    'ipam',
-    'appOverview',
-    'serviceTree',
-    'rackView',
-    'roomView',
-  ].includes(activeTab);
+  const isCanvasTab = isRelationshipSpecialtyTab(activeTab);
+  const showHeader = shouldShowRelationshipHeader({
+    activeTab,
+    themesLoadError,
+  });
+  const showSegmented = shouldShowRelationshipSegmented(activeTab);
 
   return (
     <Spin spinning={loading} wrapperClassName={isCanvasTab ? relationshipsStyle.pageSpin : undefined}>
       <div className={isCanvasTab ? relationshipsStyle.pageFill : undefined}>
-      <header
-        className={`${relationshipsStyle.header}${isCanvasTab ? ` ${relationshipsStyle.headerCanvas}` : ''}`}
-      >
-        {themesLoadError ? (
-          <Alert
-            className="mb-3"
-            type="error"
-            showIcon
-            message={t('common.loadFailed')}
-            action={(
-              <Button size="small" onClick={() => setThemesReloadKey((key) => key + 1)}>
-                {t('common.retry')}
-              </Button>
-            )}
-          />
-        ) : null}
-        <Segmented
-          className="mb-0"
-          value={activeTab}
-          options={segmentedOptions}
-          onChange={handleTabChange}
-        />
-        {activeTab === 'list' && (
-          <div className={relationshipsStyle.operation}>
-            <PermissionWrapper
-              requiredPermissions={['Add Associate']}
-              permissionPath={RACK_ROOM_ASSET_PERMISSION_PATH}
-            >
-              <Button
-                type="link"
-                icon={<GatewayOutlined />}
-                onClick={handleRelate}
+      {showHeader ? (
+        <header
+          className={`${relationshipsStyle.header}${isCanvasTab ? ` ${relationshipsStyle.headerCanvas}` : ''}`}
+        >
+          {themesLoadError ? (
+            <Alert
+              className="mb-3"
+              type="error"
+              showIcon
+              message={t('common.loadFailed')}
+              action={(
+                <Button size="small" onClick={() => setThemesReloadKey((key) => key + 1)}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : null}
+          {showSegmented ? (
+            <Segmented
+              className="mb-0"
+              value={activeTab}
+              options={segmentedOptions}
+              onChange={handleTabChange}
+            />
+          ) : null}
+          {activeTab === 'list' && (
+            <div className={relationshipsStyle.operation}>
+              <PermissionWrapper
+                requiredPermissions={['Add Associate']}
+                permissionPath={RACK_ROOM_ASSET_PERMISSION_PATH}
               >
-                {t('Model.association')}
-              </Button>
-            </PermissionWrapper>
-            <div className={relationshipsStyle.expand} onClick={handleExpand}>
-              <Icon
-                type={isExpand ? 'a-yijianshouqi1' : 'a-yijianzhankai1'}
-              ></Icon>
-              <span className={relationshipsStyle.expandText}>
-                {isExpand ? t('closeAll') : t('expandAll')}
-              </span>
+                <Button
+                  type="link"
+                  icon={<GatewayOutlined />}
+                  onClick={handleRelate}
+                >
+                  {t('Model.association')}
+                </Button>
+              </PermissionWrapper>
+              <div className={relationshipsStyle.expand} onClick={handleExpand}>
+                <Icon
+                  type={isExpand ? 'a-yijianshouqi1' : 'a-yijianzhankai1'}
+                ></Icon>
+                <span className={relationshipsStyle.expandText}>
+                  {isExpand ? t('closeAll') : t('expandAll')}
+                </span>
+              </div>
             </div>
-          </div>
-        )}
-      </header>
-      <div className={isCanvasTab ? relationshipsStyle.canvasBody : undefined}>
+          )}
+        </header>
+      ) : null}
+      <div className={isCanvasTab ? `${relationshipsStyle.canvasBody}${showHeader ? '' : ` ${relationshipsStyle.canvasBodyBare}`}` : undefined}>
       {activeTab === 'list' && isAllowedRelationshipTab('list', allowedTabs) && (
         <AssoList
           ref={assoListRef}

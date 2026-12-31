@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildAllowedRelationshipTabs,
   buildRelationshipTabHref,
   DEFAULT_RELATIONSHIP_TAB,
   isAllowedRelationshipTab,
   isRelationshipMenuActive,
   normalizeRelationshipTab,
   relationshipGatesSettled,
+  relationshipSegmentedTabs,
+  shouldShowRelationshipHeader,
+  shouldShowRelationshipSegmented,
 } from '../relationshipViewNavigation';
 
 describe('relationship view navigation', () => {
@@ -30,15 +34,100 @@ describe('relationship view navigation', () => {
     const shortcuts = [
       'network',
       'appOverview',
+      'serviceTree',
       'rackView',
       'roomView',
     ];
 
     expect(isRelationshipMenuActive(true, 'network', shortcuts)).toBe(false);
     expect(isRelationshipMenuActive(true, 'roomView', shortcuts)).toBe(false);
+    expect(isRelationshipMenuActive(true, 'serviceTree', shortcuts)).toBe(false);
     expect(isRelationshipMenuActive(true, 'list', shortcuts)).toBe(true);
     expect(isRelationshipMenuActive(true, 'topo', shortcuts)).toBe(true);
     expect(isRelationshipMenuActive(false, 'list', shortcuts)).toBe(false);
+  });
+});
+
+describe('relationship tab surfaces', () => {
+  it('keeps Segmented options on list and topo only', () => {
+    expect(relationshipSegmentedTabs()).toEqual(['list', 'topo']);
+  });
+
+  it('still allows eligible specialty tabs for direct URLs', () => {
+    expect(
+      buildAllowedRelationshipTabs({
+        themes: ['network', 'ipam', 'app_overview', 'service_tree'],
+        modelId: 'system',
+      }),
+    ).toEqual([
+      'list',
+      'topo',
+      'network',
+      'ipam',
+      'appOverview',
+      'serviceTree',
+    ]);
+    expect(
+      buildAllowedRelationshipTabs({
+        themes: [],
+        modelId: 'rack',
+      }),
+    ).toEqual(['list', 'topo', 'rackView']);
+    expect(
+      buildAllowedRelationshipTabs({
+        themes: [],
+        modelId: 'server_room',
+      }),
+    ).toEqual(['list', 'topo', 'roomView']);
+    expect(
+      buildAllowedRelationshipTabs({
+        themes: ['service_tree'],
+        modelId: 'host',
+      }),
+    ).toEqual(['list', 'topo']);
+  });
+
+  it('shows Segmented and header on list and topo', () => {
+    expect(shouldShowRelationshipSegmented('list')).toBe(true);
+    expect(shouldShowRelationshipSegmented('topo')).toBe(true);
+    expect(
+      shouldShowRelationshipHeader({
+        activeTab: 'list',
+        themesLoadError: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowRelationshipHeader({
+        activeTab: 'topo',
+        themesLoadError: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('hides Segmented and empty header on specialty tabs unless themes failed', () => {
+    const specialtyTabs = [
+      'network',
+      'appOverview',
+      'roomView',
+      'rackView',
+      'serviceTree',
+      'ipam',
+    ];
+    for (const tab of specialtyTabs) {
+      expect(shouldShowRelationshipSegmented(tab)).toBe(false);
+      expect(
+        shouldShowRelationshipHeader({
+          activeTab: tab,
+          themesLoadError: false,
+        }),
+      ).toBe(false);
+      expect(
+        shouldShowRelationshipHeader({
+          activeTab: tab,
+          themesLoadError: true,
+        }),
+      ).toBe(true);
+    }
   });
 });
 
@@ -120,5 +209,45 @@ describe('relationship tab gate', () => {
       shouldRewrite: false,
     });
     expect(isAllowedRelationshipTab('network', allowed)).toBe(true);
+  });
+
+  it('keeps eligible specialty URLs and rewrites ineligible ones after gates settle', () => {
+    const allowed = buildAllowedRelationshipTabs({
+      themes: ['app_overview', 'service_tree'],
+      modelId: 'system',
+    });
+    expect(
+      normalizeRelationshipTab({
+        requestedTab: 'appOverview',
+        allowedTabs: allowed,
+        gatesSettled: true,
+      }),
+    ).toEqual({
+      tab: 'appOverview',
+      shouldRewrite: false,
+    });
+    expect(
+      normalizeRelationshipTab({
+        requestedTab: 'serviceTree',
+        allowedTabs: allowed,
+        gatesSettled: true,
+      }),
+    ).toEqual({
+      tab: 'serviceTree',
+      shouldRewrite: false,
+    });
+    expect(
+      normalizeRelationshipTab({
+        requestedTab: 'serviceTree',
+        allowedTabs: buildAllowedRelationshipTabs({
+          themes: ['service_tree'],
+          modelId: 'host',
+        }),
+        gatesSettled: true,
+      }),
+    ).toEqual({
+      tab: DEFAULT_RELATIONSHIP_TAB,
+      shouldRewrite: true,
+    });
   });
 });
