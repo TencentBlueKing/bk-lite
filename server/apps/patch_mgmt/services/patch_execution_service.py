@@ -1994,6 +1994,33 @@ def _is_success(result: dict[str, Any]) -> bool:
     return True
 
 
+def _rewrite_verify_success_reason(host: GovernanceTaskHost, target: PatchTarget, execution_id: str) -> None:
+    """验证成功后把主机原因改成评估结论，扫描原文留在日志。"""
+    try:
+        task_id = int(str(execution_id).split(":", 1)[0])
+    except (TypeError, ValueError):
+        return
+    task = GovernanceTask.objects.filter(pk=task_id, task_type=GovernanceTaskType.VERIFY).first()
+    if task is None:
+        return
+    reasons = []
+    seen = set()
+    for entry in task.result_snapshot or []:
+        if int(entry.get("host_id") or 0) != target.id:
+            continue
+        text = str(entry.get("reason") or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            reasons.append(text)
+    if not reasons:
+        return
+    reason = "；".join(reasons)
+    if host.reason == reason:
+        return
+    GovernanceTaskHost.objects.filter(pk=host.pk, stage="completed").update(reason=reason, updated_at=timezone.now())
+    host.reason = reason
+
+
 def _result_reason(result: dict[str, Any]) -> str:
     if not isinstance(result, dict):
         return str(result)[:512]
@@ -2214,12 +2241,12 @@ def _boot_marker_command(os_type: str) -> str:
     return "cat /proc/sys/kernel/random/boot_id"
 
 
-def _read_boot_marker(
+def _probe_boot_marker(
     target: PatchTarget,
     execution_id: str,
     timeout: int = 30,
-) -> str:
-    """读取目标机当前启动标识；失败返回空串，不执行任何写操作。"""
+) -> tuple[str, str]:
+    """读取启动标识，并区分执行链路不可用与标识读不到。"""
     command = _boot_marker_command(target.os_type)
     try:
         result = _execute_command(
@@ -2232,11 +2259,46 @@ def _read_boot_marker(
         if isinstance(exc, SoftTimeLimitExceeded):
             raise
         logger.warning("读取启动标识失败 target=%s: %s", target.id, exc)
-        return ""
+        return "", "unreachable"
+    if not isinstance(result, dict):
+        return "", "unreachable"
+    if result.get("error") and not str(result.get("stdout") or "").strip():
+        return "", "unreachable"
     if not _is_success(result):
-        return ""
+        return "", "marker_unreadable"
     lines = str(result.get("stdout") or "").strip().splitlines()
-    return lines[0][:128] if lines else ""
+    marker = lines[0][:128] if lines else ""
+    if not marker:
+        return "", "marker_unreadable"
+    return marker, "ok"
+
+
+def _read_boot_marker(
+    target: PatchTarget,
+    execution_id: str,
+    timeout: int = 30,
+) -> str:
+    """读取目标机当前启动标识；失败返回空串，不执行任何写操作。"""
+    marker, _status = _probe_boot_marker(target, execution_id=execution_id, timeout=timeout)
+    return marker
+
+
+def inspect_reboot_recovery(
+    target: PatchTarget,
+    host: GovernanceTaskHost,
+    execution_id: str,
+) -> tuple[str, str]:
+    """沿真实执行链路判断重启后是否恢复，返回 (结果, 用户可见原因)。"""
+    current_marker, probe_status = _probe_boot_marker(target, execution_id=execution_id)
+    if probe_status == "unreachable":
+        return "unreachable", "重启后执行链路不可用，继续等待主机恢复"
+    if probe_status == "marker_unreadable" or not current_marker:
+        return "marker_unreadable", "重启后启动标识不可用，继续等待主机恢复"
+    if not host.boot_marker_before:
+        return "marker_unreadable", "重启后启动标识不可用，继续等待主机恢复"
+    if current_marker == host.boot_marker_before:
+        return "marker_unchanged", "主机执行链路已恢复，但启动标识未变化，继续等待"
+    return "recovered", "主机已恢复"
 
 
 def _parse_linux_reboot_check_result(result: dict[str, Any]) -> tuple[Optional[bool], str]:
@@ -3179,6 +3241,7 @@ def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id:
         )
         if written:
             _update_binding_after_assess(target, success=True, result=result, execution_id=execution_id)
+            _rewrite_verify_success_reason(host, target, execution_id)
     else:
         written = _record_host_result(
             host,
@@ -3360,16 +3423,17 @@ def reconcile_reboot_host(
     target: PatchTarget,
 ) -> str:
     """只读核验重启结果，绝不再次下发重启命令。"""
-    if not _check_host_reachable(target):
-        return "running"
-    current_marker = _read_boot_marker(
+    status, reason = inspect_reboot_recovery(
         target,
+        host,
         execution_id=f"reconcile-reboot:{task.id}:{target.id}",
     )
-    if not host.boot_marker_before or not current_marker:
-        return "unknown"
-    if current_marker == host.boot_marker_before:
-        return "running"
+    if status != "recovered":
+        if host.reason != reason:
+            GovernanceTaskHost.objects.filter(pk=host.pk, stage="reconciling").update(reason=reason)
+        if status == "unreachable":
+            return "running"
+        return "unknown" if status == "marker_unreadable" else "running"
     _record_host_result(
         host,
         stage="pending_reboot",
@@ -3387,8 +3451,25 @@ def reconcile_host_result(task_id: int, target_id: int) -> None:
 
     try:
         task = GovernanceTask.objects.get(pk=task_id)
+    except GovernanceTask.DoesNotExist:
+        logger.warning("结果核验对象不存在 task=%s target=%s", task_id, target_id)
+        return
+    try:
         target = PatchTarget.objects.get(pk=target_id)
-    except (GovernanceTask.DoesNotExist, PatchTarget.DoesNotExist):
+    except PatchTarget.DoesNotExist:
+        host = GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="reconciling").first()
+        if host is not None and task.task_type == GovernanceTaskType.REBOOT:
+            _record_host_result(
+                host,
+                stage="reboot_failed",
+                stage_color="error",
+                reason="重启后目标主机已不存在，无法确认恢复",
+                failed_stage="reboot",
+                can_retry=True,
+            )
+            if _finalize_task_status(task):
+                _run_terminal_followups(task)
+            return
         logger.warning("结果核验对象不存在 task=%s target=%s", task_id, target_id)
         return
 
@@ -3813,6 +3894,11 @@ def run_governance_host(task: GovernanceTask, target_id: int) -> None:
                         status=RequirementAssessmentStatus.MISSING,
                     ).values_list("requirement__patch_id", flat=True)
                 )
+                from apps.patch_mgmt.services.requirement_decision import remediable_unknown_pairs
+
+                remediable_patch_ids.update(
+                    patch_id for host_id, patch_id in remediable_unknown_pairs({target_id: binding}, selected_patch_ids) if host_id == target_id
+                )
             if not selected_patch_ids or remediable_patch_ids != set(selected_patch_ids):
                 _record_host_result(
                     host,
@@ -3883,22 +3969,3 @@ def run_governance_task(task: GovernanceTask) -> None:
         task.id,
         task.status,
     )
-
-
-def _check_host_reachable(target: PatchTarget) -> bool:
-    """快速 TCP 端口探测，判断主机是否可达（不认证）。"""
-    import socket
-
-    if target.os_type == OSType.WINDOWS:
-        port = target.winrm_port or 5985
-    else:
-        port = target.ssh_port or 22
-
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(5)
-        s.connect((target.ip, port))
-        s.close()
-        return True
-    except Exception:
-        return False

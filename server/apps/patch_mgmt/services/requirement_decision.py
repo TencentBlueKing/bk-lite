@@ -209,10 +209,11 @@ def load_post_install_unknown_keys(snapshots, decisions) -> set[tuple[int, int]]
         return set()
 
     finished_at = {}
+    pending_reboot_finished = {}
     hosts = (
         GovernanceTaskHost.objects.filter(
             target_id__in=target_ids,
-            stage="completed",
+            stage__in=("completed", "pending_reboot"),
             task__task_type=GovernanceTaskType.INSTALL,
             task__status=GovernanceTaskStatus.COMPLETED,
         )
@@ -224,10 +225,58 @@ def load_post_install_unknown_keys(snapshots, decisions) -> set[tuple[int, int]]
         finished = task.finished_at or host.updated_at
         for patch_id in patch_ids:
             key = (host.target_id, patch_id)
-            if key in finished_at:
+            if key in finished_at or key in pending_reboot_finished:
                 continue
-            if _task_contains_pair(task, host.target_id, patch_id):
+            if not _task_contains_pair(task, host.target_id, patch_id):
+                continue
+            if host.stage == "pending_reboot":
+                pending_reboot_finished[key] = finished
+            else:
                 finished_at[key] = finished
+
+    if pending_reboot_finished:
+        reboot_finished = {}
+        reboot_hosts = (
+            GovernanceTaskHost.objects.filter(
+                target_id__in=target_ids,
+                stage="completed",
+                task__task_type=GovernanceTaskType.REBOOT,
+                task__status=GovernanceTaskStatus.COMPLETED,
+            )
+            .select_related("task")
+            .order_by("-task__finished_at", "-updated_at")
+        )
+        for host in reboot_hosts:
+            finished = host.task.finished_at or host.updated_at
+            previous = reboot_finished.get(host.target_id)
+            if previous is None or (finished and finished > previous):
+                reboot_finished[host.target_id] = finished
+        reassess_hosts = (
+            GovernanceTaskHost.objects.filter(
+                target_id__in=target_ids,
+                stage="completed",
+                task__task_type__in=(GovernanceTaskType.VERIFY, GovernanceTaskType.ASSESS),
+                task__status=GovernanceTaskStatus.COMPLETED,
+            )
+            .select_related("task")
+            .order_by("-task__finished_at", "-updated_at")
+        )
+        for host in reassess_hosts:
+            finished = host.task.finished_at or host.updated_at
+            reboot_done = reboot_finished.get(host.target_id)
+            for patch_id in patch_ids:
+                key = (host.target_id, patch_id)
+                install_finished = pending_reboot_finished.get(key)
+                if (
+                    key in finished_at
+                    or install_finished is None
+                    or reboot_done is None
+                    or not finished
+                    or reboot_done < install_finished
+                    or finished < reboot_done
+                ):
+                    continue
+                finished_at[key] = install_finished
 
     keys = set()
     for snapshot, decision in pending:

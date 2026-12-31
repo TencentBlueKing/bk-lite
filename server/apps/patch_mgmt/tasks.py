@@ -842,7 +842,7 @@ def verify_pending_reboot_hosts() -> None:
     from apps.patch_mgmt.config import REBOOT_VERIFY_MAX_WAIT
     from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost, PatchTarget
-    from apps.patch_mgmt.services.patch_execution_service import _check_host_reachable, _finalize_task_status, _read_boot_marker
+    from apps.patch_mgmt.services.patch_execution_service import _finalize_task_status, inspect_reboot_recovery
 
     now = timezone.now()
     _recycle_expired_reboot_recovering_leases(now)
@@ -870,29 +870,6 @@ def verify_pending_reboot_hosts() -> None:
         if wait_duration < min_wait:
             continue
 
-        if wait_duration > max_wait:
-            host.stage = "reboot_failed"
-            host.stage_color = "error"
-            host.reason = f"重启后主机超过 {REBOOT_VERIFY_MAX_WAIT // 60} 分钟未恢复"
-            host.can_retry = True
-            host.failed_stage = "reboot"
-            host.save(
-                update_fields=[
-                    "stage",
-                    "stage_color",
-                    "reason",
-                    "can_retry",
-                    "failed_stage",
-                    "updated_at",
-                ]
-            )
-            logger.warning(
-                "[verify_pending_reboot_hosts] 主机 %s 超时未恢复，标记失败",
-                host.target_name,
-            )
-            _finalize_task_status(host.task)
-            continue
-
         if not _claim_pending_reboot_host(host, now):
             continue
 
@@ -902,29 +879,71 @@ def verify_pending_reboot_hosts() -> None:
             try:
                 target = PatchTarget.objects.get(pk=host.target_id)
             except PatchTarget.DoesNotExist:
-                continue
-
-            if not _check_host_reachable(target):
-                logger.info(
-                    "[verify_pending_reboot_hosts] 主机 %s 尚未恢复，等待下次轮询",
-                    host.target_name,
+                host.stage = "reboot_failed"
+                host.stage_color = "error"
+                host.reason = "重启后目标主机已不存在，无法确认恢复"
+                host.can_retry = True
+                host.failed_stage = "reboot"
+                host.save(
+                    update_fields=[
+                        "stage",
+                        "stage_color",
+                        "reason",
+                        "can_retry",
+                        "failed_stage",
+                        "updated_at",
+                    ]
                 )
+                logger.warning(
+                    "[verify_pending_reboot_hosts] 目标已删除 task_id=%s target_id=%s failed_stage=reboot error_type=target_missing",
+                    host.task_id,
+                    host.target_id,
+                )
+                _finalize_task_status(host.task)
+                recovered = True
                 continue
 
-            current_marker = _read_boot_marker(
+            recovery_status, recovery_reason = inspect_reboot_recovery(
                 target,
+                host,
                 execution_id=f"reboot-verify:{host.task_id}:{host.target_id}",
             )
-            if not host.boot_marker_before or not current_marker:
-                logger.warning(
-                    "[verify_pending_reboot_hosts] 主机 %s 启动标识不可用，继续等待",
-                    host.target_name,
-                )
-                continue
-            if current_marker == host.boot_marker_before:
-                logger.info(
-                    "[verify_pending_reboot_hosts] 主机 %s 已可达但启动标识未变化，继续等待",
-                    host.target_name,
+            if recovery_status != "recovered":
+                if wait_duration > max_wait:
+                    host.stage = "reboot_failed"
+                    host.stage_color = "error"
+                    host.reason = f"{recovery_reason}；重启后主机超过 {REBOOT_VERIFY_MAX_WAIT // 60} 分钟未恢复"
+                    host.can_retry = True
+                    host.failed_stage = "reboot"
+                    host.save(
+                        update_fields=[
+                            "stage",
+                            "stage_color",
+                            "reason",
+                            "can_retry",
+                            "failed_stage",
+                            "updated_at",
+                        ]
+                    )
+                    logger.warning(
+                        "[verify_pending_reboot_hosts] 超时未恢复 task_id=%s target_id=%s failed_stage=reboot error_type=%s",
+                        host.task_id,
+                        host.target_id,
+                        recovery_status,
+                    )
+                    _finalize_task_status(host.task)
+                    recovered = True
+                    continue
+                if host.reason != recovery_reason:
+                    GovernanceTaskHost.objects.filter(
+                        pk=host.pk,
+                        stage=_REBOOT_RECOVERING_STAGE,
+                    ).update(reason=recovery_reason)
+                logger.debug(
+                    "[verify_pending_reboot_hosts] 尚未确认恢复 task_id=%s target_id=%s status=%s",
+                    host.task_id,
+                    host.target_id,
+                    recovery_status,
                 )
                 continue
 

@@ -10,6 +10,7 @@ from typing import Any
 
 from apps.patch_mgmt.constants import GovernanceTaskType
 from apps.patch_mgmt.models import BaselineRequirement, GovernanceTask, GovernanceTaskHost, HostBaselineBinding, HostComplianceSnapshot, Patch
+from apps.patch_mgmt.services.requirement_decision import localize_assessment_reason
 from apps.patch_mgmt.utils.i18n import patch_message
 
 STATUS_COLORS = {
@@ -189,7 +190,7 @@ def _step_status(task_type: str, stage: str) -> str:
         return "cancelled"
     if stage in {"failed", "reboot_failed", "pending_confirmation"}:
         return "failed"
-    if stage in {"installing", "rebooting", "scanning", "reconciling"}:
+    if stage in {"installing", "rebooting", "scanning", "reconciling", "reboot_recovering"}:
         return "running"
     if stage == "waiting":
         return "waiting"
@@ -598,10 +599,14 @@ def _skipped_step_reason(
                     "Reboot was not executed; verification is skipped for this record",
                 )
         if reboot and reboot[-1]["status"] == "failed":
-            return reason(
+            skipped, skip_reason = reason(
                 "message.skip.reboot_failed_no_verify",
                 "Reboot failed; verification was not executed",
             )
+            reboot_reason = str(reboot[-1].get("reason") or "").strip()
+            if reboot_reason:
+                skip_reason = f"{skip_reason}：{reboot_reason}"
+            return skipped, skip_reason
         if reboot and reboot[-1]["status"] == "cancelled":
             return reason(
                 "message.skip.reboot_cancelled_no_verify",
@@ -666,6 +671,14 @@ def build_risk_item_detail(
     status = _item_status(root, item, request)
     display, color = _status_meta(request, status)
     verification = _verification_result(root, item, request)
+    verify_reason = localize_assessment_reason(request, str((verification or {}).get("reason") or ""))
+    if verify_reason:
+        for step in steps:
+            if step["key"] != GovernanceTaskType.VERIFY or not step["attempts"]:
+                continue
+            last_attempt = step["attempts"][-1]
+            if last_attempt["status"] == "completed":
+                last_attempt["reason"] = verify_reason
     default_patch = _default_patch_label(request)
     return {
         **item,
