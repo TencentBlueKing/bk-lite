@@ -38,10 +38,8 @@ jobs:
         id: scope
         if: github.event_name == 'pull_request'
         working-directory: .
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if git diff --quiet --no-renames "$BASE_SHA" HEAD -- mobile/src-tauri mobile/scripts \
+          if git diff --quiet --no-renames HEAD^1 HEAD -- mobile/src-tauri mobile/scripts \
             mobile/package.json mobile/pnpm-lock.yaml 'mobile/src/utils/tauri*' mobile/src/utils/secureStorage.ts \
             mobile/src/api mobile/src/auth .github/workflows/mobile-tests.yml; then
             echo "skip_rust=true" >> "$GITHUB_OUTPUT"
@@ -64,10 +62,8 @@ jobs:
 
       - name: Check changed files and run mobile Node tests
         if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         working-directory: .
-        run: bash web/scripts/check-frontend-changes.sh mobile --related "$BASE_SHA" HEAD
+        run: bash web/scripts/check-frontend-changes.sh mobile --related HEAD^1 HEAD
 
       - name: Run mobile Node tests including i18n
         if: github.event_name != 'pull_request'

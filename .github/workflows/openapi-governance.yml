@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+  BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
 
 jobs:
   openapi-scope:
@@ -24,7 +24,7 @@ jobs:
         id: scope
         if: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.body, 'OpenAPI-Affects:') }}
         run: |
-          if git diff --quiet --no-renames "$BASE_SHA" HEAD -- server enterprise deploy docs/openapi-gateway .github/workflows/openapi-governance.yml; then
+          if git diff --quiet --no-renames "$BASE_REF" HEAD -- server enterprise deploy docs/openapi-gateway .github/workflows/openapi-governance.yml; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -67,4 +67,4 @@ jobs:
           uv pip install --python .venv/bin/python -e '.[cmdb,dev,mlops,opspilot]' \
             'factory-boy>=3.3.3' 'opentelemetry-exporter-otlp-proto-http==1.37.0' 'pytest-bdd>=8.1.0'
       - name: 比对目标分支并验证契约、权限与实际响应
-        run: bash server/scripts/check_openapi.sh "$BASE_SHA"
+        run: bash server/scripts/check_openapi.sh "$BASE_REF"

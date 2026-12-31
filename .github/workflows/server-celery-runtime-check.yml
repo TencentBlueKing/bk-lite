@@ -42,13 +42,11 @@ jobs:
       - name: 验证测试范围选择
         run: python3 -m unittest discover -s server/scripts/tests -p test_ci_test_scope.py
       - id: select
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -eo pipefail
           target=full
-          if [[ -n "$BASE_SHA" ]]; then
-            target=$(git diff --no-renames --name-only -z "$BASE_SHA" HEAD | python3 server/scripts/ci_test_scope.py)
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            target=$(git diff --no-renames --name-only -z HEAD^1 HEAD | python3 server/scripts/ci_test_scope.py)
           fi
           echo "target=$target" >> "$GITHUB_OUTPUT"
 

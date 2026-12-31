@@ -40,10 +40,8 @@ jobs:
         id: scope
         if: github.event_name == 'pull_request'
         working-directory: .
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if git diff --quiet --no-renames "$BASE_SHA" HEAD -- server enterprise .github/workflows/server-import-check.yml; then
+          if git diff --quiet --no-renames HEAD^1 HEAD -- server enterprise .github/workflows/server-import-check.yml; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 

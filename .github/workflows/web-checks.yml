@@ -34,6 +34,4 @@ jobs:
       - name: 验证前端检查范围
         run: node --test web/scripts/check-frontend-changes-test.mjs
       - name: 检查受影响文件和关联测试
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: bash web/scripts/check-frontend-changes.sh web --related "$BASE_SHA" HEAD
+        run: bash web/scripts/check-frontend-changes.sh web --related HEAD^1 HEAD
