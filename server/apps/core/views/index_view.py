@@ -1431,7 +1431,11 @@ def login_auth_callback(request):
 
     try:
         client = SystemMgmt()
-        result = client.login_with_binding(state_payload["binding_id"], code)
+        result = client.login_with_binding(
+            state_payload["binding_id"],
+            code,
+            redirect_uri=get_login_auth_callback_uri(request=request, redirect_origin=redirect_origin),
+        )
     except Exception as e:
         logger.error(f"Login auth callback error: {e}")
         failed_message = _get_loader(request).get("error.system_error", "System error occurred")

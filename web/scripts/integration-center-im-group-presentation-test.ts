@@ -37,6 +37,9 @@ assert.equal(zh.system.integrationCenter.checkGroupCapability, '检查群协作�
 assert.equal(zh.system.integrationCenter.checkGroupCapabilitySuccess, '群协作基础能力检查通过');
 assert.match(zh.system.integrationCenter.imGroupFeishuPermissionHint, /im:chat:create/);
 assert.match(zh.system.integrationCenter.imGroupFeishuPermissionHint, /im:message:send_as_bot/);
+assert.match(detailPage, /provider_key === 'teams'/);
+assert.match(zh.system.integrationCenter.imGroupTeamsPermissionHint, /Entra/);
+assert.match(en.system.integrationCenter.imGroupTeamsPermissionHint, /Entra/);
 assert.equal(en.system.integrationCenter.checkGroupCapability, 'Check group collaboration');
 
 console.log('IM group integration-center presentation contract passed');

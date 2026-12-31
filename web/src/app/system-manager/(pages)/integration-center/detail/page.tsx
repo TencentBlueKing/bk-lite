@@ -513,7 +513,9 @@ const IntegrationDetailPage: React.FC = () => {
                   <li>
                     {instance.provider_key === 'wecom'
                       ? t('system.integrationCenter.imGroupWeComPermissionHint')
-                      : t('system.integrationCenter.imGroupFeishuPermissionHint')}
+                      : instance.provider_key === 'teams'
+                        ? t('system.integrationCenter.imGroupTeamsPermissionHint')
+                        : t('system.integrationCenter.imGroupFeishuPermissionHint')}
                   </li>
                 </ul>
               </div>

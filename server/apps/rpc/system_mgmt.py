@@ -18,6 +18,7 @@ class SystemMgmt(object):
         bk_token="",
         evidence_mode="",
         jsapi_code_type="",
+        redirect_uri="",
     ):
         return self.client.run(
             "login_with_binding",
@@ -28,6 +29,7 @@ class SystemMgmt(object):
             bk_token=bk_token,
             evidence_mode=evidence_mode,
             jsapi_code_type=jsapi_code_type,
+            redirect_uri=redirect_uri,
         )
 
     def get_login_auth_bindings(self):

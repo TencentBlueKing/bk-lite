@@ -764,6 +764,10 @@ class TestLoginAuthBindingViews:
         request.COOKIES["bklite_login_auth_browser_auth-1"] = origin_browser_token
         response = login_auth_callback(request)
 
+        mock_system_mgmt.return_value.login_with_binding.assert_called_once()
+        callback_kwargs = mock_system_mgmt.return_value.login_with_binding.call_args
+        assert callback_kwargs.args[:2] == (5, "auth-code")
+        assert callback_kwargs.kwargs["redirect_uri"].endswith("/api/v1/core/api/login_auth/callback/")
         mock_update_status.assert_called_once_with(
             "auth-1",
             status="success",

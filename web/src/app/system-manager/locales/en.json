@@ -2059,6 +2059,7 @@
       "imGroupUserMappingRequirement": "User synchronization has mapped BK-Lite users to platform accounts.",
       "imGroupFeishuPermissionHint": "Enable the Feishu bot and grant im:chat:create, im:chat (or im:chat:read), im:chat.members:write_only, im:message:send_as_bot, and im:chat:operate_as_owner.",
       "imGroupWeComPermissionHint": "The WeCom custom app must support application chats, and participants must be internal enterprise members.",
+      "imGroupTeamsPermissionHint": "Register the platform callback URL on the Entra app, and grant permissions to read users, create chats, add members, and send messages. The delegated work account used to send messages must allow resource owner password grant without MFA.",
       "imGroupCheckHint": "This optional check does not create a group or send messages, and it does not control whether the channel can be selected in an Incident.",
       "checkGroupCapability": "Check group collaboration",
       "checkGroupCapabilitySuccess": "The group collaboration capability check passed",
