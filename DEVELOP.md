@@ -6,7 +6,7 @@
 
 ### Agent 工作流
 
-按[根指令](CLAUDE.md)使用 poteto-mode。任务进度和外部授权见[工作流](docs/agents/workflow.md)。
+默认使用 [pstack 日常工作流](docs/agents/workflow.md)。开发和提交时按[影响范围](docs/engineering/engineering-quality.md)选择命令。下列完整套件供相应风险、CI 和发布验证使用。
 
 架构边界发生变化时，在仓库根目录运行 `python3 .github/scripts/generate_ard.py`，再用 `python3 .github/scripts/generate_ard.py --check` 校验。对比当前分支与上游基线时运行 `python3 .github/scripts/check_repository.py --base <上游提交号>` 检查文档落点和引用。
 
@@ -15,11 +15,11 @@
 make install          # uv sync 安装依赖，并使用 Node.js 24 和 npm 安装 OpsPilot 的 Pi CLI
 make migrate          # makemigrations + migrate + 建缓存表
 make dev              # Uvicorn 启动于 :8011（--reload）
-make test             # 应用与内嵌PPT工具独立测试，汇总两套退出码
+make test             # 完整回归，应用与内嵌PPT工具独立测试，汇总两套退出码
 make test-unit        # 仅 unit marker
 make test-bdd         # 仅 bdd marker
 make test-fast        # 跳过 slow
-make test-app         # 指定 app 测试
+make test-app APP=cmdb  # 仅在影响整个应用时运行
 make celery POOL=critical  # 默认工作负载四池之一；另启 notification/state/background
 make job-celery       # 作业 Celery worker，只消费 job 队列
 make celery-beat      # Beat 调度
@@ -57,13 +57,13 @@ python manage.py audit_directory_cycles
 该命令只读列出循环节点，不自动修改存量数据。若发现循环，先备份数据库，再人工把
 循环中的一个目录 `parent` 置空并复跑检查。代码回滚使用 `git revert`；该修复不含
 数据库迁移，回滚代码不会恢复已经拒绝的非法写入。
-单测运行:
+
+Server 测试使用[隔离的 PostgreSQL 测试库](server/docs/testing-guide.md#测试数据库)。从受影响的用例或文件开始。
 ```bash
 cd server
-uv run pytest apps/monitor/tests/test_x.py -v
-uv run pytest apps/monitor/tests/test_x.py::TestClass::test_method -v
-uv run pytest -m unit         # 按 marker
-uv run pytest -m "not slow"
+uv run pytest apps/cmdb/tests/test_models.py
+uv run pytest apps/core/tests/test_server_test_runner_service.py::test_both_suites_use_their_own_config_modules
+uv run pytest apps/cmdb/tests -m unit  # 在指定应用内按 marker 筛选
 ```
 
 编排中心 MVP 后端验证使用独立覆盖率门禁，只统计该 app 生产代码，不把迁移和测试文件算入分母：
@@ -73,7 +73,7 @@ cd server
 scripts/test_workflow.sh
 ```
 
-该命令覆盖编排中心的 TDD 与 BDD 测试，并强制生产代码行覆盖率不低于 80%。
+该命令覆盖编排中心的 TDD 与 BDD 测试，并强制生产代码行覆盖率不低于 75%。
 
 本地页面验收需要保留数据时，先确认页面查看用户已属于目标团队，再显式写入带 `[TDD/BDD]` 标记的幂等演示记录：
 
@@ -108,8 +108,10 @@ Wiki Markdown/OKF 导入 ZIP 上限 200MB、解压合计 400MB。反向代理（
 pnpm install   # 强制 pnpm（only-allow）
 pnpm dev       # :3000（--turbo）
 pnpm build     # 生产构建
-pnpm lint      # ESLint
-pnpm type-check
+pnpm exec eslint -- src/app/alarm/utils/alertActionAccess.ts
+pnpm run test:alarm-close-action-prompt  # 按功能选用
+pnpm lint      # 项目级 ESLint
+pnpm type-check  # 公共类型、共享代码或基础配置变更
 pnpm check:component-ownership
 ```
 
@@ -140,7 +142,7 @@ pnpm build:aab      # AAB
 
 ### WebChat（`webchat/`）/ Stargazer / Algorithms
 ```bash
-cd webchat && npm install && npm run dev|build|test
+cd webchat && npm ci && npm run dev  # 验证构建用 npm run build:check，需同步 Web 产物时才用 npm run build
 cd agents/stargazer && make install && make run   # Sanic :8083；make lint / make build
 cd algorithms/<svc> && make install && make serving  # BentoML :3000；uv run pytest
 ```
@@ -149,7 +151,7 @@ cd algorithms/<svc> && make install && make serving  # BentoML :3000；uv run py
 
 ### Server
 - dev `make dev` → `uvicorn ... --port 8011` 启动成功
-- test `make test` → pytest 退出码 0
+- 日常验证 `uv run pytest <相关路径>`。完整回归 `make test` 要求应用和内嵌工具两套均通过
 - build `docker build -t bklite/server -f support-files/release/Dockerfile .`（在 `server/`）
 - release 容器执行 `support-files/release/startup.sh`(migrate/createcachetable/collectstatic/supervisord)
 - 常见失败:`.env` 缺 DB/NATS/Redis;迁移冲突;依赖安装失败
@@ -157,7 +159,7 @@ cd algorithms/<svc> && make install && make serving  # BentoML :3000；uv run py
 - 本地验证 APM 告警中心事件副本时，`INSTALL_APPS` 必须同时包含 `apm`、`system_mgmt`、`alerts`，并分别启动 API、Celery Worker、Celery Beat 和 NATS Listener。一个本地环境只运行一组 Worker/Beat/Listener；重复进程会造成任务重复领取或 responder 归属不明确，先用 `pgrep -af 'celery|nats_listener'` 对账后再排查业务逻辑。
 
 ### Web
-- dev `pnpm dev`(:3000)/ test `pnpm lint && pnpm type-check` / build `pnpm build`（单次准备构建资源后执行 `next build --turbopack`，静默期间每 10 秒输出心跳）/ release 镜像 `pnpm run start`
+- dev `pnpm dev`(:3000)/ test [前端影响范围检查](docs/engineering/frontend-engineering.md) / build `pnpm build`（单次准备构建资源后执行 `next build --turbopack`，静默期间每 10 秒输出心跳）/ release 镜像 `pnpm run start`
 - 常见失败:非 pnpm 被拦;`NEXTAPI_URL` 配错;Node 版本不一致
 - 回滚:`git revert` / `pnpm clean && pnpm install && pnpm build` / 回退镜像
 
@@ -170,8 +172,8 @@ cd algorithms/<svc> && make install && make serving  # BentoML :3000；uv run py
 - 常见失败:token 缺失/权限不足;Node matrix 18/20 不满足
 
 ### Stargazer
-- dev `make run`(`sanic ... --port=8083`);test `make lint`(pre-commit);build `make build`
-- 常见失败:Server/Worker Redis 配置不一致;`.env` 缺 NATS/Redis。**先起 Worker 再起 Server**
+- dev `make run`(`sanic ... --port=8083`);test `make test TEST=tests/test_collection_runtime.py`;build `make build`
+- 启动与排障见 [Stargazer 运行说明](agents/stargazer/README.md)。
 
 ### APM 数据面（`deploy/apm/`，契约夹具）
 - dev `make up` → 本地契约夹具就绪（非生产编排）
@@ -215,7 +217,7 @@ Celery Beat 静态任务对账使用 `CELERY_BEAT_SCHEDULE_RECONCILE_MODE`，代
 
 1. `git pull --ff-only` 失败 → 先解决分叉/未提交变更。
 2. `make dev` 启动失败 → 核对 `.env` 的 DB/NATS/Redis。
-3. `make test` 因迁移失败 → 先 `make migrate`,再查 `server/scripts/check_migrate/`。
+3. 测试迁移失败时，先核对数据库类型、连接目标、迁移依赖和首个错误。在隔离测试库复现。不要直接运行会生成迁移和修改数据库的 `make migrate`。
 4. `web pnpm install` 被拒 → 必须用 pnpm(`only-allow`)。
 5. `web build` 内存不足 → 参考 `web/Dockerfile` 的 `NODE_OPTIONS`,降并发。
 6. `mobile dev:tauri` 连不上后端 → 确认 `tauri.conf.json` `devUrl=3001` 且后端可达。

@@ -1,7 +1,5 @@
 #!/bin/sh
 # 仓库唯一 pre-commit 入口（web/mobile 的 prepare 均指向根目录 .husky）。
-# web 变更：变更文件 eslint + 全仓 pnpm type-check；mobile 同理，并跑 i18n 静态检查。
-# 运营分析 i18n：只在指定路径上额外跑，不跟每次 web ts 走。
 
 CHANGED_FILES=$(git diff --cached --name-only --diff-filter=ACMR)
 
@@ -34,45 +32,10 @@ if echo "$CHANGED_FILES" | grep -Eq '\.py$|^server/apps/(operation_analysis|syst
     fi
 fi
 
-# ===== Web frontend checks =====
-WEB_FILES=$(echo "$CHANGED_FILES" | grep "^web/" | grep -E '\.(js|jsx|ts|tsx)$' || true)
-if [ -n "$WEB_FILES" ]; then
-    echo "Checking web project..."
-    WEB_LINT_FILES=$(echo "$WEB_FILES" | sed 's|^web/||' | grep -v '^scripts/' | grep -v '^packages/isoflow/' || true)
-    cd web || exit 1
-    if [ -n "$WEB_LINT_FILES" ]; then
-        echo "$WEB_LINT_FILES" | xargs -n 20 pnpm eslint || exit 1
+for project in web mobile; do
+    if ! git diff --cached --quiet --no-renames -- "$project/"; then
+        bash web/scripts/check-frontend-changes.sh "$project" --cached || exit 1
     fi
-    pnpm type-check || exit 1
-    cd ..
-fi
-
-# 运营分析 i18n：源码 / 应用语言包 / 共享 en|zh / 门禁脚本。json 变更不进上面的 eslint 分支。
-OPS_I18N_FILES=$(echo "$CHANGED_FILES" | grep -E \
-    -e '^web/src/app/ops-analysis/' \
-    -e '^web/src/locales/(en|zh)\.json$' \
-    -e '^web/scripts/ops-analysis-i18n-check-test\.ts$' \
-    -e '^web/src/app/ops-analysis/locales/__tests__/localeIcu\.test\.ts$' \
-    || true)
-if [ -n "$OPS_I18N_FILES" ]; then
-    echo "Checking ops-analysis i18n..."
-    (cd web && pnpm test:ops-analysis-i18n) || exit 1
-fi
-
-# ===== Mobile frontend checks =====
-MOBILE_FILES=$(echo "$CHANGED_FILES" | grep "^mobile/" | grep -E '\.(js|jsx|ts|tsx)$' || true)
-MOBILE_I18N_FILES=$(echo "$CHANGED_FILES" | grep -E '^mobile/src/.*\.(js|jsx|ts|tsx|json)$' || true)
-if [ -n "$MOBILE_FILES" ]; then
-    echo "Checking mobile project..."
-    MOBILE_LINT_FILES=$(echo "$MOBILE_FILES" | sed 's|^mobile/||')
-    cd mobile && echo "$MOBILE_LINT_FILES" | xargs -n 20 pnpm eslint || exit 1
-    pnpm type-check || exit 1
-    cd ..
-fi
-if [ -n "$MOBILE_I18N_FILES" ]; then
-    echo "Checking mobile i18n..."
-    cd mobile && pnpm test:i18n || exit 1
-    cd ..
-fi
+done
 
 echo "Pre-commit checks passed!"

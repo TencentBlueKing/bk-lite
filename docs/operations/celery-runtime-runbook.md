@@ -112,10 +112,10 @@ supervisor 只向主进程发送 TERM，设置长等待且不向整组发终止�
 
 ## 6. 验证入口与当前边界
 
-轻量测试只启用 Django/Beat 基础设施，以独立 SQLite 测试其 ORM；这不替代项目 PostgreSQL 全量测试：
+在 `server/` 下用隔离的 PostgreSQL 验证 Django/Beat。通过 `CELERY_TEST_DB_HOST`、`CELERY_TEST_DB_PORT`、`CELERY_TEST_DB_USER`、`CELERY_TEST_DB_PASSWORD` 指定测试实例，账号需要建库权限。
 
 ```bash
-DJANGO_SETTINGS_MODULE=apps.core.tests.celery_test_settings uv run --extra dev pytest --noconftest -c /dev/null \
+DJANGO_SETTINGS_MODULE=apps.core.tests.celery_postgres_test_settings uv run --extra dev python -m pytest --noconftest -c /dev/null \
   apps/core/tests/test_celery_runtime_pure.py \
   apps/core/tests/test_celery_routing_service.py \
   apps/core/tests/test_celery_observation_pure.py \

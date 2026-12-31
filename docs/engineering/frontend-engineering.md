@@ -24,14 +24,22 @@
 - 卡片、按钮、链接等基础组件遵循 `web/DESIGN.md` 与 `web/COMPONENT_GOVERNANCE.md`。
 - 页面与交互选择见 [Web 任务路由](../../web/DESIGN.md#任务路由)。
 
-## 4. 提交前门禁
+## 4. 按影响范围验证
 
-```bash
-cd web    && pnpm lint && pnpm type-check    # web
-cd mobile && pnpm lint && pnpm type-check && pnpm test:i18n    # mobile
-cd webchat && npm run build && npm run test  # webchat
-```
-`.husky/pre-commit` 会对 web/mobile 的 staged 变更自动执行上述检查。
+普通功能检查变更文件，并运行能覆盖该行为的测试。跨模块调用、共享类型或组件还要验证受影响的调用方。没有自动化覆盖时，直接在对应页面验证交互并说明结果。
+
+| 目录 | 日常命令示例（在该目录执行） | 何时扩大验证 |
+|---|---|---|
+| `web/` | 用 `rg '"test:alarm-' package.json` 查告警模块脚本，再选对应的 `pnpm test:alarm-close-action-prompt`。也可按文件运行 `pnpm exec vitest run src/app/alarm/utils/__tests__/closeActionPrompt.test.ts` | 共享接口、应用外壳、依赖或编译配置变更时执行 `pnpm type-check`。全局 lint 规则变化时执行 `pnpm lint` |
+| `mobile/` | 用 `pnpm test:secure-storage` 验证凭据存储，构建配置和 H5 部署分别用 `pnpm test:build-config`、`pnpm test:h5-deploy` | 共享接口和编译配置同 Web。原生变更按影响范围执行对应 Rust 用例 |
+| `webchat/` | 用 `node --test tests/stream-lifecycle.issue-3556.test.mjs` 等相关用例验证 | 跨包、打包或浏览器产物变更运行 `npm run build:check` 和相关测试。完整验证可再跑 `npm test`。需要同步正式产物时才用 `npm run build`，它还会写入 Web 项目 |
+
+启用根 Husky 后，提交时按暂存路径运行 [前端检查脚本](../../web/scripts/check-frontend-changes.sh)。可在仓库根目录运行 `bash web/scripts/check-frontend-changes.sh web --cached`，移动端将 `web` 参数换为 `mobile`。
+
+- 对仍存在且在 ESLint 范围内的变更 JS/TS 文件执行 ESLint。全局 ESLint 配置变更时检查整个项目。共享代码、公共类型、依赖清单、编译配置和业务源码删除触发项目类型检查。改名同时检查新旧路径。
+- 运营分析源码、共享中英文语言包及其门禁脚本触发 `pnpm test:ops-analysis-i18n`。移动端源码、语言包或检查脚本触发 `pnpm test:i18n`。
+- Web PR 通过 Vitest 依赖图查找关联测试，分别交给 Vitest 和 Node 执行。`chat-content` 变更还要运行包内测试。可在仓库根目录用 `bash web/scripts/check-frontend-changes.sh web --related "$BASE" HEAD` 复现。动态导入、按文件读取源码的测试可能无法从依赖图找到，须按业务选取相关脚本或做页面验证。
+- 移动端 PR 按页面和功能选择 Node 测试，跨功能改动合并去重。共享代码或无法归类的变更运行移动端功能套件。涉及原生端、构建依赖或代理等接口时再跑 Rust 测试。合入 master 后和手动触发时保留完整移动端测试。
 
 ## 5. 常见坑
 
@@ -55,10 +63,10 @@ cd webchat && npm run build && npm run test  # webchat
 | 安全 | 不可信输入转义、无敏感信息进前端、CSP/外链 `rel` |
 | 图片 | 尺寸/格式/懒加载、alt 文本 |
 | i18n | 文案走 `react-intl`,无硬编码中文,时区/本地化 |
-| 测试 | 关键交互有覆盖,`pnpm lint && type-check` 通过 |
+| 测试 | 关键交互有覆盖,`pnpm lint && pnpm type-check` 通过 |
 | 隐私 | 不超采集、第三方脚本可控 |
 
-> 这些维度同时用于 web/mobile 改动前的技术债自检。
+> 日常修改只检查受影响的维度。
 
 ---
 

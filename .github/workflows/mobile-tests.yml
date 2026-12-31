@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - 'mobile/**'
+      - 'web/scripts/check-frontend-changes.sh'
       - '.github/workflows/mobile-tests.yml'
   push:
     branches: [master]
     paths:
       - 'mobile/**'
+      - 'web/scripts/check-frontend-changes.sh'
       - '.github/workflows/mobile-tests.yml'
   workflow_dispatch:
 
@@ -19,6 +21,8 @@ jobs:
   node-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      skip_rust: ${{ steps.scope.outputs.skip_rust }}
     defaults:
       run:
         working-directory: mobile
@@ -26,6 +30,22 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: 检查原生代码和构建依赖
+        id: scope
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --quiet --no-renames "$BASE_SHA" HEAD -- mobile/src-tauri mobile/scripts \
+            mobile/package.json mobile/pnpm-lock.yaml 'mobile/src/utils/tauri*' mobile/src/utils/secureStorage.ts \
+            mobile/src/api mobile/src/auth .github/workflows/mobile-tests.yml; then
+            echo "skip_rust=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
@@ -42,10 +62,20 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run login, conversation, and stream tests
+      - name: Check changed files and run mobile Node tests
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        working-directory: .
+        run: bash web/scripts/check-frontend-changes.sh mobile --related "$BASE_SHA" HEAD
+
+      - name: Run mobile Node tests including i18n
+        if: github.event_name != 'pull_request'
         run: pnpm run test:node
 
   rust-tests:
+    needs: node-tests
+    if: ${{ !cancelled() && needs.node-tests.outputs.skip_rust != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 30
     defaults:

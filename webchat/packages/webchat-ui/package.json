@@ -18,7 +18,9 @@
     "dist"
   ],
   "scripts": {
-    "build": "vite build && tsc --emitDeclarationOnly --declaration --outDir dist && node ../../scripts/bundle-content-types.mjs",
+    "build": "vite build && npm run build:types",
+    "build:check": "vite build --no-emptyOutDir && npm run build:types && npm run build:browser -- --outDir .test-dist/browser",
+    "build:types": "tsc --emitDeclarationOnly --declaration --outDir dist && node ../../scripts/bundle-content-types.mjs",
     "build:browser": "vite build --config vite.config.umd.ts",
     "test:issue-4636": "vite build --config ../../tests/vite.config.issue-4636.ts",
     "dev": "vite",

@@ -7,12 +7,50 @@ on:
 permissions:
   contents: read
 
+env:
+  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+
 jobs:
+  openapi-scope:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.scope.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: 检查网关和业务变更
+        id: scope
+        if: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.body, 'OpenAPI-Affects:') }}
+        run: |
+          if git diff --quiet --no-renames "$BASE_SHA" HEAD -- server enterprise deploy docs/openapi-gateway .github/workflows/openapi-governance.yml; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
   openapi-contract:
+    needs: openapi-scope
+    if: ${{ !cancelled() && needs.openapi-scope.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: openapi-test
+          POSTGRES_DB: openapi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      DB_ENGINE: postgresql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_NAME: openapi
+      DB_USER: postgres
+      DB_PASSWORD: openapi-test
     steps:
       - uses: actions/checkout@v4
         with:

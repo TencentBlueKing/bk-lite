@@ -240,7 +240,7 @@ TENANT_ISOLATION_COVERAGE = {
 pytest apps/core/openapi/tests apps/<app>/tests/<相关测试文件> --no-cov
 ```
 
-测试环境初始化方式见仓库 `DEVELOP.md`。若本地 SQLite 因既有迁移限制使用 `--nomigrations`，需在记录中写明；不要将其当作正式数据库迁移验证。
+按[测试指南](../../../docs/testing-guide.md#测试数据库)配置隔离的 PostgreSQL。网关回归保留真实迁移。
 
 运行态再以实际凭据访问 `/_me`、`/_docs`，调用新接口。_me 只证明身份有效；目录可读只证明契约已发布；均不能替代业务成功及组织隔离验收。
 

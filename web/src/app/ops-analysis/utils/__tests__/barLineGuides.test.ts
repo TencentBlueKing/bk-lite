@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { describe, it } from 'vitest';
+import { describe, it, test } from 'vitest';
 import { referenceLineColor } from '../chartDisplay';
 import {
   applyBarLineGuides,

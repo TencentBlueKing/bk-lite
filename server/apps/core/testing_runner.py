@@ -17,7 +17,20 @@ def run_suites(server_root: Path) -> int:
     reports.mkdir(exist_ok=True)
     print("运行Django应用测试套件", flush=True)
     application = subprocess.run(
-        [sys.executable, "-m", "pytest", "--ignore", str(ppt_tests), "--junitxml", str(reports / "server.xml")],
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--ignore",
+            str(ppt_tests),
+            "--junitxml",
+            str(reports / "server.xml"),
+            "--html=report.html",
+            "--self-contained-html",
+            "--cov=apps",
+            "--cov-report=html:coverage_html",
+            "--cov-report=term",
+        ],
         cwd=server_root,
     )
     # 不共享已导入的server.config，也不加载Django的配置、插件和autouse fixture。

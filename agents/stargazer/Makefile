@@ -8,11 +8,16 @@ install:
 	uv sync --all-groups
 	uv sync --all-extras
 
-install-hook:
-	pre-commit install
-
+.PHONY: lint test
 lint:
-	pre-commit run --all-files
+	@test -n "$(strip $(FILES))" || { echo "用法：make lint FILES='core/collection/enums.py ...'" >&2; exit 2; }
+	uvx black@23.1.0 --check --config ../pyproject.toml -- $(FILES)
+	uvx isort@5.10.1 --check-only --settings-path ../.isort.cfg -- $(FILES)
+	uvx flake8@7.1.1 --config ../../server/.flake8 -- $(FILES)
+
+test:
+	@test -n "$(strip $(TEST))" || { echo "用法：make test TEST=tests/test_collection_runtime.py" >&2; exit 2; }
+	uv run --frozen python -m pytest -q -- "$(TEST)"
 
 run:
 	uv run sanic server:app --host=0.0.0.0 --port=8083 --workers=1 --debug

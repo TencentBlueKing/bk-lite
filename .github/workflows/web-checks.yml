@@ -1,0 +1,39 @@
+name: Web checks
+
+on:
+  pull_request:
+    paths:
+      - 'web/**'
+      - '!web/**/*.md'
+      - '.husky/pre-commit'
+      - '.github/workflows/web-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  affected-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HUSKY: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - name: 安装 Web 依赖
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: 验证前端检查范围
+        run: node --test web/scripts/check-frontend-changes-test.mjs
+      - name: 检查受影响文件和关联测试
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash web/scripts/check-frontend-changes.sh web --related "$BASE_SHA" HEAD

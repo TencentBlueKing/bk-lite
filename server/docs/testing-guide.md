@@ -1,69 +1,57 @@
 # BK-Lite Server 测试开发规范（TDD / BDD）
 
 本文是 `server/`（Django 后端）的统一测试规范，约定**目录结构、命名、测试分层、BDD 写法与运行方式**。
-新增测试一律遵循本规范；存量测试在改动相关代码时顺手迁移到本规范。
+新增测试按本规范编写。只修改本次行为涉及的用例，存量测试迁移单独安排。
 
 技术栈：`pytest` + `pytest-django` + `pytest-bdd` + `factory_boy`。
 
 ---
 
-## 1. 快速开始
+## 1. 选择验证范围
+
+在 `server/` 下运行命令，首次安装依赖用 `make install`。按[质量门禁](../../docs/engineering/engineering-quality.md)选择验证范围。
+
+### 普通开发与提交
+
+先复现问题，再验证受影响的行为和直接调用方。优先传具体用例或文件。影响整个 app 时再跑该 app。
 
 ```bash
-cd server
-make install                      # 安装依赖（含 pytest-bdd / factory-boy，均在 dev 组）
-
-# 运行全部测试（默认扫描 apps/，带覆盖率）
-make test                         # 应用与内嵌PPT工具两套独立进程测试，任一失败则整体失败
-
-# 运行单个 app / 单个文件 / 单个用例
-uv run pytest apps/cmdb/tests
-uv run pytest apps/cmdb/tests/test_models.py -v
-uv run pytest apps/cmdb/tests/test_models.py::TestModel::test_create -v
-
-# 按 marker 过滤
-uv run pytest -m unit             # 只跑纯单元
-uv run pytest -m "not slow"       # CI 快速通道：跳过慢用例
-uv run pytest -m bdd              # 只跑 BDD
-
-# 调试时临时关掉覆盖率统计，输出更干净
-uv run pytest apps/cmdb/tests/bdd/ --no-cov
+uv run pytest apps/cmdb/tests/test_models.py::test_encrypt_password_empty
+uv run pytest apps/cmdb/tests/test_models.py
+make test-app APP=cmdb    # 等价于 uv run pytest apps/cmdb/tests
+make test-debug APP=cmdb  # 显示实时输出和用例名
 ```
 
-`make test` 是完整门禁：先执行Django应用测试，再在内嵌PPT脚本目录启动独立pytest进程，保留该工具的全部测试。
-两者都有顶层`config`模块，不能共享解释器；PPT子进程不加载Django配置、插件及父级conftest。
-结果分别保存在`test-results/server.xml`和`test-results/ppt-skill.xml`，首套失败也继续执行第二套并汇总退出码。
-直接`uv run pytest`以及`test-app`、`test-unit`、`test-fast`等快捷入口仅表示应用套件，不能替代完整`make test`。
+不指定路径的 `uv run pytest` 会收集应用、NATS 客户端和脚本用例。`make test-unit`、`make test-bdd` 和 `make test-fast` 也会跨应用收集，随后才按 marker 筛选。缩小范围时把 `-m unit` 等选项加在具体路径后。
 
-常用 Make 快捷命令（见 `server/Makefile`）：
+### 改动行覆盖率
+
+改动 Server 生产代码时，对受影响的模块开启覆盖率，测试路径包含相关调用方。以 CMDB 为例，先将 `BASE` 设为实际目标分支或提交。
 
 ```bash
-make test                # 全量
-make test-app APP=cmdb   # 只跑某个 app
-make test-unit           # -m unit
-make test-bdd            # -m bdd
-make test-fast           # -m "not slow"（CI 快速通道）
-make test-debug APP=cmdb # 关覆盖率，输出更干净
-make test-reset          # --create-db，改了 migration 后重建测试库
+uv run pytest apps/cmdb/tests/test_models.py --cov=apps/cmdb --cov-report=json:.coverage.json
+git diff --no-color -U0 "$(git merge-base "$BASE" HEAD)" -- apps/cmdb
 ```
 
-> 需要数据库的用例依赖 `DB_*` 环境变量（默认 PostgreSQL）。本地没有库时，仅 `@pytest.mark.unit`
-> 这类不碰 DB / IO 的用例可独立运行。
+取差异中新版本新增或修改的行号，按文件与 `.coverage.json` 的 `executed_lines`、`missing_lines` 分别求交集。用命中的已执行行数除以两者之和，合计须达到 75%。只计算生产代码，排除测试与迁移。未跟踪的新文件按整份新增计算。报告缺文件时补齐统计范围，分母为零时标注无可执行改动行。模块总覆盖率不能证明改动行达标。
 
-### 本地测试数据库
+### 完整门禁
 
-DB 相关用例必须连 **PostgreSQL**：项目历史 migration 含 `RemoveField`/`AlterUniqueTogether`
-等操作，SQLite 的“整表重建”语义无法从零构建测试库（生产用 PostgreSQL 增量迁移不受影响，
-**不要为此改动 migration**）。本地用 Docker 一次性测试库即可：
+完整 Server 验证用 `make test`，普通功能提交只跑影响范围内的测试。完整门禁先运行 Django 应用套件，生成 `report.html`、`coverage_html/` 和 `test-results/server.xml`，再独立运行内嵌 PPT 工具测试，生成 `test-results/ppt-skill.xml`。两套都有顶层 `config` 模块，须隔离解释器。首套失败仍执行第二套，任一失败则整体失败。定向验证只报告实际覆盖范围。
+
+### 测试数据库
+
+- Server 默认使用 PostgreSQL。纯逻辑测试无需连接数据库。需要数据库的测试使用隔离的 PostgreSQL，保留真实迁移。环境缺失时报告未验证项。
+- 设置 `DB_ENGINE=postgresql`、`DB_HOST`、`DB_PORT`、`DB_USER`、`DB_NAME`，密码通过环境注入。测试账号须能创建测试库，pytest-django 默认在库名前加 `test_`。
+- 迁移后用 `uv run pytest <相关路径> --create-db` 重建测试库。先确认连接指向测试环境。
+
+使用本地 Docker 时，确认没有需要保留的同名 `bklite-testdb` 容器，`make test-db-up` 会重建它。
 
 ```bash
-make test-db-up      # 启动 Docker PostgreSQL(localhost:55432)
-make test-db         # 连测试库跑全部用例
-make test-db-down    # 用完销毁
-
-# 跑单个 app（需先 test-db-up）：
+make test-db-up
 DB_ENGINE=postgresql DB_NAME=bklite DB_USER=postgres DB_PASSWORD=testpass \
-  DB_HOST=localhost DB_PORT=55432 uv run pytest apps/console_mgmt/tests --reuse-db
+  DB_HOST=127.0.0.1 DB_PORT=55432 uv run pytest apps/console_mgmt/tests
+make test-db-down
 ```
 
 > 接口返回经全局封装为 `{"code","data","message","result"}`，**列表数据在 `data` 字段**；
@@ -201,9 +189,9 @@ BDD 用例统一打 `@pytest.mark.bdd`（可加在 `scenarios()` 所在模块或
 
 关键项：
 
-- `testpaths = apps` — 不带参数时扫描全部 app（运行单个 app 直接 `pytest apps/<app>/tests`）。
+- `testpaths = apps nats_client/tests scripts/tests` — 不带参数时扫描应用、NATS 客户端和脚本测试（运行单个 app 直接 `pytest apps/<app>/tests`）。
 - `markers` — 已注册 `unit / integration / bdd / slow`，使用未注册 marker 会告警。
-- `--cov=apps` — 覆盖率统计全部 app（此前仅统计 `apps/core`）。
+- 定向运行默认不生成 HTML 和覆盖率报告。`make test` 对应用套件启用 `--cov=apps`。
 - `--reuse-db` — 复用测试库，加速重复运行；改了 migration 后用 `--create-db` 重建。
 - `asyncio_mode = auto` — 异步用例无需手动加 `@pytest.mark.asyncio`。
 

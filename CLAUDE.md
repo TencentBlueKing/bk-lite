@@ -56,12 +56,17 @@
 
 软件开发任务默认使用已安装的 pstack `poteto-mode`。开始时读取其 `SKILL.md` 和插件根目录 `CODEX.md`，再按任务选择 playbook；`/poteto-mode` 等同显式调用 `$poteto-mode`。仓库内 `.claude/skills/poteto-mode/` 是 vendored 入口，技能清单与运行时适配见 `docs/agents/skills.md`。不另设快速路径或 Grill 交付链。
 
-- **任务路由**：以当前加载的 `poteto-mode` playbook 为初始 todo；不做的步骤留一行 `skip: <原因>`。工具不可用时说明限制，不虚构工具或运行结果。
-- **回复**：中文短句、结论先行；判断同句带证据，或标注「实测 / 推断 / 猜测」。不编造链接、文件、提交或未跑过的验证。
-- **先定形状再实现**：先说明数据形状和承载结构，再写代码。先删后加，不为假想未来保留抽象、兼容层或重复防线。
-- **验证真实产物**：多步工作拆成可独立验证的单元，逐个验证；编译通过不能代替行为验证。
-- **子代理**：按任务授权、宿主能力和所选技能使用。并发写入用隔离工作树，传精确路径和范围；主线程复核结论后再对外表述。
-- **授权边界**：可逆且在范围内的本地工作直接推进。提交、推送、创建或修改 Issue/PR 必须在用户授权范围内。force-push 共享分支、部署、删数据、对外发消息先确认；已有明确授权不重复询问。技能中的自动外发或收口步骤不扩张授权。
+- **日常工作**：主 Agent 查清现有行为和调用方，做最小改动，验证实际结果。简单问题直接答。
+  普通功能、局部修复和小重构无需逐项复制 todo、写 skip、委派或做多方案设计。
+- **按需升级**：涉及状态或协议先明确数据形状。多步任务只列实际步骤。存在架构取舍时再用
+  `architect`，独立工作可并行，高风险边界做独立复核。复用已有调研和连续修复上下文。
+  默认继承当前模型，尊重用户选择和宿主能力。主 Agent 复核子代理结果。
+- **验证**：开发和本地提交只测受影响的行为、直接调用方及命中的专项契约。普通功能不跑
+  全套测试或全项目检查。扩大范围须有具体依据，见[质量门禁](docs/engineering/engineering-quality.md)。
+- **授权**：可逆的任务内工作直接推进。只在用户授权的范围内提交、推送、创建 Issue 或 PR、
+  合并。不得自动重置工作区、改写他人历史。共享分支强推、部署、删数据、对外发消息先确认。
+
+任务示例与技能选择见[日常工作流](docs/agents/workflow.md)。
 
 ## Web UI 硬约束
 
@@ -115,15 +120,14 @@
 
 ## Cursor Cloud specific instructions
 
-云上默认没有本机 Postgres/Redis/NATS。开发依赖由 `.cursor/environment.json` 的 `install` 安装（`server`/`stargazer` 的 `uv sync --all-groups --all-extras`，`web` 的 `pnpm install`，`webchat` 的 `npm ci`）。验证时用 sqlite，不要为跑单测去起整套中间件。
+开发依赖由 `.cursor/environment.json` 安装。Server 测试使用隔离的 PostgreSQL，连接由环境变量或本地 `server/.env` 提供，不写入真实密钥。纯逻辑单测无需启动额外服务。
 
-- Server：`cd server && DB_ENGINE=sqlite DB_NAME=:memory: SECRET_KEY=cursor-cloud-dev ENABLE_CELERY=true uv run pytest <paths> --no-cov`
-- Web：`cd web && pnpm lint` / 相关 `pnpm test:*`；改了类型或布局再跑 `pnpm type-check`
-- 缺 `server/.env` 时按上面的 sqlite 变量补一份即可；不要写入真实密钥
+- Server 在 `server/` 运行 `uv run pytest <相关文件或节点>`。需要数据库时先确认测试库可用，按[测试指南](server/docs/testing-guide.md)处理迁移。
+- Web 在 `web/` 运行 `pnpm exec eslint -- <变更文件>`，选择相关 `test:*` 脚本或 Vitest 用例。
 
 ## 交付
 
-修改前核对相关事实，修改后运行与影响范围匹配的新鲜验证。无法运行或遇到基线失败时，保留原始证据并明确说明。
+中文简述改动、实际验证范围和结果。只重跑受后续改动影响的检查。基线失败须有对照证据，未验证不得报通过。
 
 涉及模块增删或职责调整、跨模块依赖、核心调用链（含 RPC、消息和异步任务）、数据流与归属、权限边界、启动或部署依赖时，开发和评审都必须执行 [ARD 同步规则](docs/ard/README.md#开发与评审)。开发前读相关模块，交付前按实际变化在同一变更中更新受影响的 ARD。评审从代码反查漏更或失实之处，要求修正。架构事实未变时无需改文档。
 
@@ -141,7 +145,7 @@
   - `type:enhance`：旧能力还在，体验、性能或可观测性变好。
   - `type:chore`：用户不可见的工程维护，例如测试、文档、重构。
 - **标题和描述**：标题简要说明改动；描述写清改了什么、为什么改，以及如何验证。一个 PR 只做一件事，不混入无关改动。
-- **合并前确认评审状态**：合并 PR 前，确认该 PR 已进入 review 环节。PR 上没有 `review:agent`、`review:reconfirm`、`review:human` 中的任何一个时，不可手动合入。
+- **合并前确认评审状态**：合并 PR 前，确认该 PR 已进入 review 环节。PR 上没有 `review:agent`、`review:reconfirm`、`review:human` 中的任何一个时，不可手动合入。标签只表示评审路径，涉及人工评审时须核对人工确认结论。
   - `review:agent`：常规评审，按常规评审结论处理。
   - `review:reconfirm`：二次复核。做合入验证；修改已有单测后验证；小影响面改动后重验。仍不通过转 `review:human`。
   - `review:human`：回到开发，结合评审内容修正，修正后合入。涉及定档红线也进入 `review:human`，即使实现本身正确。定档红线包括数据（迁移、回填、删数据、租户隔离）、身份与权限、生产与发布、对主机的动作、架构、合同失效、治理自身。xlsx 和模型种子默认不算数据红线；涉及租户回填、删数据或不可逆种子时再转人工。质量红线被违反是退回开发修，不决定档位。

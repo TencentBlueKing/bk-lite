@@ -161,7 +161,7 @@ CMDB 实例输出契约,基于 plugin `field_mapping` 决定字段:
 
 ```bash
 cd server
-DB_ENGINE=sqlite INSTALL_APPS=cmdb,system_mgmt,core \
+DB_ENGINE=postgresql INSTALL_APPS=cmdb,system_mgmt,core \
   .venv/bin/python -m pytest apps/cmdb/tests/e2e/test_pipeline_factory.py::test_pipeline_fixture_driven_via_factory[my_new_obj] -v
 ```
 
@@ -183,11 +183,11 @@ DB_ENGINE=sqlite INSTALL_APPS=cmdb,system_mgmt,core \
 
 ```bash
 # 跨对象公共契约(自动覆盖所有 31 个对象,未落盘的 skip)
-DB_ENGINE=sqlite INSTALL_APPS=cmdb,system_mgmt,core \
+DB_ENGINE=postgresql INSTALL_APPS=cmdb,system_mgmt,core \
   .venv/bin/python -m pytest apps/cmdb/tests/e2e/test_common_contract.py -v
 
 # 工厂版流水线(目前覆盖 4 个对象,新对象需追加到 FACTORY_COVERED_MODEL_IDS)
-DB_ENGINE=sqlite INSTALL_APPS=cmdb,system_mgmt,core \
+DB_ENGINE=postgresql INSTALL_APPS=cmdb,system_mgmt,core \
   .venv/bin/python -m pytest apps/cmdb/tests/e2e/test_pipeline_factory.py -v
 ```
 

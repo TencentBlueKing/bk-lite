@@ -1,25 +1,39 @@
 # 质量门禁
 
-> 「什么算合格」的客观标尺。提交前对照本表;红线项不达标 = 不可合并。
+## 1. 按影响范围验证
 
-## 1. 最小门禁(按改动模块,提交前必跑)
+普通功能和局部修复在开发、交付和本地提交前只验证受影响的行为、调用方及相关契约。按实际依赖选择范围，不能只看文件所在目录。改动同一份代码后，已有有效结果可以复用。
 
-| 改动落在 | 命令 |
-|----------|------|
-| `server/` | `cd server && make test`(`pytest` 退出码 0) |
-| `web/` | `cd web && pnpm lint && pnpm type-check` |
-| `mobile/` | `cd mobile && pnpm lint && pnpm type-check && pnpm test:i18n` |
-| `agents/stargazer/` | `cd agents/stargazer && make lint`(pre-commit) |
-| `webchat/` | `cd webchat && npm run build && npm run test` |
-| `algorithms/<svc>` | `cd algorithms/<svc> && uv run pytest` |
+| 影响范围 | 需要的验证 |
+|---|---|
+| 文档、注释、纯文案 | 核对内容、链接、渲染或语言包。可执行示例和配置要验证对应入口 |
+| 单个功能或缺陷 | 变更文件检查，覆盖行为的相关用例。缺陷须复现并验证修复。没有现成用例时补最小回归 |
+| 公共组件、接口、类型或跨模块调用 | 找出消费者，补调用方、兼容性及集成测试。共享类型和构建配置运行对应项目类型检查 |
+| 鉴权、租户、迁移、主机动作、启动、日志等高风险路径 | 执行命中的专项契约、失败与回滚场景，遵守第 3、4 节及人工评审要求。全量通过也不能替代专项验证 |
+| 公共运行环境、测试基础设施或影响面无法可靠界定 | 说明原因，扩大到受影响应用、子系统或完整套件。发布前运行相关完整回归和关键端到端场景 |
 
-> **覆盖率门槛**:改动代码覆盖率 **≥75%**(`pytest --cov`)。是否设置全仓 `--cov-fail-under` 以当前测试基线和 CI 配置为准，不在本文预设未落地门禁。
+完整回归也可由用户明确要求。完成普通功能、创建提交、拆分任务或切换模型本身都不触发全量。
 
-## 2. 自动门禁(已落地,别绕过)
+### 常用定向入口
 
-- `.husky/pre-commit`（仓库根目录唯一逻辑入口）：`web/`、`mobile/` staged 变更自动 eslint + type-check；`mobile/src` 的脚本或语言包变更再跑 `pnpm test:i18n`。`web/`、`mobile/` 的 `prepare` 注册根目录 `.husky`（`web/.husky/pre-commit` 仅转发到根钩子）。运营分析 i18n（`pnpm test:ops-analysis-i18n`）只在 `web/src/app/ops-analysis/`、`web/src/locales/{en,zh}.json` 或门禁脚本暂存时跑。
-- `server/.pre-commit-config.yaml`:`black` + `isort` + `flake8` + `check_migrate` + `check_requirements`。`ops-analysis-i18n` 只在运营分析/系统管理语言包或三份目录测试暂存时跑，并关掉 pytest 默认 addopts。
-- Python 行宽 **150**；`server/apps/` 日志走 `apps.core.logger` 的 `{app}_logger as logger`，`algorithms/` 等独立服务可用 `loguru`。
+在对应目录执行。选择能证明本次行为的命令，完整入口见 [DEVELOP.md](../../DEVELOP.md)。
+
+| 目录 | 按需选择 |
+|---|---|
+| `server/` | `uv run pytest <文件或节点>`，整个应用受影响才用 `make test-app APP=cmdb`。数据库选择、覆盖率与完整门禁见[测试指南](../../server/docs/testing-guide.md) |
+| `web/` | 变更文件 ESLint 和相关 `pnpm run test:<功能>` 或 `pnpm exec vitest run <路径>`。交互改动还要验证真实页面 |
+| `mobile/` | 变更文件 ESLint、相关 Node 脚本或 Rust 用例。语言包触发 i18n 专项 |
+| `webchat/` | 相关 Node 测试。构建验证使用 `npm run build:check`，避免改写 Web 产物 |
+| `agents/stargazer/` | `make lint FILES="..."` 与 `make test TEST=tests/test_collection_runtime.py`，替换为受影响路径 |
+| `algorithms/<svc>/` | `uv run pytest <相关路径>`。共享训练入口另按 [算法说明](../../algorithms/AGENTS.md)验证 |
+| 其他执行器、采集器、部署包 | 按对应包说明验证受影响入口，涉及对主机的操作须验证资源边界和幂等或回滚 |
+
+## 2. 自动检查
+
+- 启用 Husky 时，根 `.husky/pre-commit` 对暂存变更执行检查。前端按[前端工程规则](frontend-engineering.md)选取 ESLint、类型和语言包检查。未安装 hook 时自行执行相应检查。
+- `server/.pre-commit-config.yaml` 包含格式、静态分析、迁移和依赖检查。运营分析语言包专项按路径触发。Python 行宽 150，日志入口见[后端工程规格](backend-engineering.md)。
+- Server PR 由[范围选择脚本](../../server/scripts/ci_test_scope.py)按改动路径选取应用，跨应用改名同时覆盖两端。路径无法识别间接调用方，开发时须另选相关用例。导入、OpenAPI 双租户、数据库迁移和运行时检查按各自条件执行。
+- Server 公共基础设施变更、手动触发和每日定时任务（北京时间 02:17）运行 `make test` 和 Linux 运行时演练。不得绕过已配置的合并检查。
 
 ## 3. 代码质量红线(硬性)
 
@@ -58,14 +72,10 @@
 | 外部目标连接 | 环回/受限网段、DNS 变化、重定向、响应大小和超时 |
 | 初始凭据 | 受控交付、首次轮换、生成/存储失败和恢复流程 |
 
-## 5. 评分速查(自评,合并前)
+## 5. 验证结论
 
-| 维度 | 不合格(0) | 合格(1) |
-|------|-----------|---------|
-| 门禁 | 未跑/有红 | 对应模块命令退出码 0 |
-| 红线 | 触犯任一硬性红线 | 全清 |
-| 测试 | 改行为无新测试 / 无效凑数测试 | 先写测试、测行为、改动覆盖率 ≥75% |
-| 范围 | 夹带无关改动 | 最小 diff |
-| 验证 | 「应该没问题」 | 有命令/输出证据 |
+交付时简述影响范围、执行的命令与结果。只报告实际验证过的行为。区分以下情形。
 
-5 项全 1 才算完成；工程原则与默认取舍以 [PRODUCT.md](../../PRODUCT.md) 为准。
+- 本次引入的失败或违反红线，先修复再验。必要验证未通过不能声明完成。
+- 怀疑基线失败时，在相同环境对照未改版本或既有 CI 记录。确认后单列证据，不顺手修复无关模块。无法确认时标为原因未明。
+- 缺依赖、权限或运行环境时，完成可执行的相关检查，说明剩余范围和承接它的环境。未运行、超时和缺少用例均不能记为通过。

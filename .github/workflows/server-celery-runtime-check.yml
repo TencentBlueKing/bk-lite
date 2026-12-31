@@ -3,31 +3,59 @@ name: Server Celery Runtime Check
 on:
   pull_request:
     paths:
-      - 'server/apps/core/celery*'
-      - 'server/apps/core/celery_runtime/**'
-      - 'server/apps/core/management/commands/celery*.py'
-      - 'server/apps/core/tests/*celery*'
-      - 'server/apps/core/tests/test_release_startup_service.py'
+      - 'server/apps/**'
+      - 'server/*.py'
+      - 'server/nats_client/**'
+      - 'server/migrate_patch/**'
+      - 'server/templates/**'
+      - 'server/.coveragerc*'
+      - 'server/scripts/test_workflow.sh'
+      - 'server/scripts/ci_test_scope.py'
+      - 'server/scripts/tests/**'
+      - 'server/scripts/check_plugin_collect_detect.py'
       - 'server/config/**'
-      - 'server/apps/opspilot/pi/**'
-      - 'server/apps/opspilot/harness/**'
       - 'server/Makefile'
       - 'server/pyproject.toml'
       - 'server/pytest.ini'
-      - 'server/apps/core/testing_runner.py'
-      - 'server/apps/core/tests/test_server_test_runner_service.py'
       - 'server/support-files/env/celery-runtime.env.template'
       - 'server/support-files/release/**'
       - 'server/support-files/tests/celery-runtime-requirements.txt'
       - 'server/scripts/check_celery_runtime.sh'
       - '.github/workflows/server-celery-runtime-check.yml'
   workflow_dispatch:
+  schedule:
+    - cron: '17 18 * * *'
 
 permissions:
   contents: read
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      target: ${{ steps.select.outputs.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: 验证测试范围选择
+        run: python3 -m unittest discover -s server/scripts/tests -p test_ci_test_scope.py
+      - id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -eo pipefail
+          target=full
+          if [[ -n "$BASE_SHA" ]]; then
+            target=$(git diff --no-renames --name-only -z "$BASE_SHA" HEAD | python3 server/scripts/ci_test_scope.py)
+          fi
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+
   full-server:
+    needs: scope
+    if: needs.scope.outputs.target != 'skip'
+    name: ${{ needs.scope.outputs.target == 'full' && 'full-server' || 'affected-server' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     services:
@@ -85,22 +113,33 @@ jobs:
         with:
           node-version: '24'
       - name: 安装并检查 OpsPilot 运行时
+        if: needs.scope.outputs.target == 'full' || contains(needs.scope.outputs.target, 'apps/opspilot')
         run: |
           npm --prefix apps/opspilot/pi ci --ignore-scripts --no-audit --no-fund
           npm --prefix apps/opspilot/pi run type-check
-      - name: 执行仓库全量门禁
+      - name: 运行受影响的应用测试
+        if: needs.scope.outputs.target != 'full'
+        env:
+          TARGETS: ${{ needs.scope.outputs.target }}
+        run: |
+          read -ra apps <<< "$TARGETS"
+          uv run pytest "${apps[@]}" --junitxml=test-results/server.xml
+      - name: 完整 Server 回归
+        if: needs.scope.outputs.target == 'full'
         run: make test
-      - name: 保存全量测试结果
+      - name: 保存测试结果
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: full-server-test-results
+          name: ${{ needs.scope.outputs.target == 'full' && 'full-server-test-results' || 'affected-server-test-results' }}
           path: |
             server/report.html
             server/coverage_html
             server/test-results
 
   linux-runtime:
+    needs: scope
+    if: needs.scope.outputs.target == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:

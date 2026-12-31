@@ -9,6 +9,6 @@ For architecture changes, follow the [ARD workflow](../../../docs/ard/README.md#
 
 Use `$tdd` at applicable seams. Run focused checks throughout the work and follow the repository verification matrix. Review the complete requested working-tree diff before closeout and fix accepted findings.
 
-Immediately before claiming completion, rerun the checks that prove the requested behavior and inspect their output. Update only lasting facts changed by the implementation, at the locations in root `AGENTS.md`.
+Verify affected behavior after its last change. Reuse results for unchanged inputs and report verification gaps. Update only lasting facts changed by the implementation, at the locations in root `AGENTS.md`.
 
 Commit, push, create or modify Issues/PRs only within the user's authorization. Otherwise deliver the verified local changes and review in the conversation.
