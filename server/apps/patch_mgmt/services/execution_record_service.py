@@ -393,6 +393,8 @@ def _item_status(root: GovernanceTask, item: dict, request: Any = None) -> str:
             return root_status
         if root.auto_reboot and root_host.error_code == "reboot_requirement_unknown":
             return "failed"
+        if root_host.error_code == "chain_overdue":
+            return "failed"
 
     verify = attempts.get(GovernanceTaskType.VERIFY, [])
     if verify:
@@ -554,6 +556,11 @@ def _skipped_step_reason(
                 "message.skip.reboot_requirement_unknown",
                 "Could not determine whether a reboot is required; automatic reboot was not executed",
             )
+        if root_host and root_host.error_code == "chain_overdue":
+            return reason(
+                "message.skip.chain_overdue_no_reboot",
+                "The governance chain exceeded its time limit; automatic reboot was not executed",
+            )
         if root_host and root_host.error_code == "container_reboot_skipped":
             return reason(
                 "message.skip.container_reboot_skipped",
@@ -592,6 +599,11 @@ def _skipped_step_reason(
                 return reason(
                     "message.skip.reboot_unknown_no_verify",
                     "Reboot requirement could not be determined; verification was not executed",
+                )
+            if root_host.error_code == "chain_overdue":
+                return reason(
+                    "message.skip.chain_overdue_no_verify",
+                    "The governance chain exceeded its time limit; verification was not executed",
                 )
             if _host_stage(root_host) == "pending_reboot" and not root.auto_reboot:
                 return reason(

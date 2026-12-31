@@ -62,6 +62,7 @@ from apps.patch_mgmt.services.offline_catalog import (
     OfflineCatalogError,
     offline_catalog_is_available,
 )
+from apps.patch_mgmt.services.requirement_decision import boot_marker_changed, load_rebooted_install_host_ids
 from apps.patch_mgmt.services.target_execution_route import TargetTransport, resolve_target_execution_route
 from apps.patch_mgmt.services.target_node_context import is_container_target
 from apps.patch_mgmt.services.windows_dotnet import parse_windows_dotnet_release, windows_dotnet_decision, windows_dotnet_release_command
@@ -142,6 +143,9 @@ def _extract_ansible_command_result(task_result: dict[str, Any], target_host: st
     }
     if error:
         normalized["error"] = str(error)
+    # 主机连不上时执行器也会补 exit_code=1，单独标出来，避免和命令失败混淆。
+    if str(host_result.get("raw_status") or "").upper().startswith("UNREACHABLE"):
+        normalized["unreachable"] = True
     return normalized
 
 
@@ -2260,9 +2264,12 @@ def _probe_boot_marker(
             raise
         logger.warning("读取启动标识失败 target=%s: %s", target.id, exc)
         return "", "unreachable"
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or result.get("unreachable"):
         return "", "unreachable"
-    if result.get("error") and not str(result.get("stdout") or "").strip():
+    stdout = str(result.get("stdout") or "").strip()
+    exit_code = result.get("exit_code")
+    command_failed = exit_code is not None and int(exit_code) != 0
+    if result.get("error") and not stdout and not command_failed:
         return "", "unreachable"
     if not _is_success(result):
         return "", "marker_unreadable"
@@ -2283,6 +2290,18 @@ def _read_boot_marker(
     return marker
 
 
+def _store_host_boot_marker(host: GovernanceTaskHost, execution_id: str) -> None:
+    """把当前启动标识写到主机记录，供之后判断是否已经重启。"""
+    target = PatchTarget.objects.filter(pk=host.target_id).first()
+    if target is None:
+        return
+    marker = _read_boot_marker(target, execution_id)
+    if not marker:
+        return
+    GovernanceTaskHost.objects.filter(pk=host.pk).update(boot_marker_before=marker, updated_at=timezone.now())
+    host.boot_marker_before = marker
+
+
 def inspect_reboot_recovery(
     target: PatchTarget,
     host: GovernanceTaskHost,
@@ -2296,7 +2315,7 @@ def inspect_reboot_recovery(
         return "marker_unreadable", "重启后启动标识不可用，继续等待主机恢复"
     if not host.boot_marker_before:
         return "marker_unreadable", "重启后启动标识不可用，继续等待主机恢复"
-    if current_marker == host.boot_marker_before:
+    if not boot_marker_changed(host.boot_marker_before, current_marker):
         return "marker_unchanged", "主机执行链路已恢复，但启动标识未变化，继续等待"
     return "recovered", "主机已恢复"
 
@@ -2342,6 +2361,17 @@ def _execute_reboot(target: PatchTarget, host: GovernanceTaskHost, execution_id:
         return
     host.boot_marker_before = _read_boot_marker(target, execution_id)
     host.save(update_fields=["boot_marker_before", "updated_at"])
+    if not host.boot_marker_before:
+        _record_host_result(
+            host,
+            stage="reboot_failed",
+            stage_color="error",
+            reason="重启前未能读取启动标识，未下发重启命令",
+            failed_stage="reboot",
+            error_code="boot_marker_unavailable",
+            can_retry=True,
+        )
+        return
     command = _reboot_command(target.os_type)
     try:
         result = _execute_command(
@@ -3151,13 +3181,14 @@ def _record_install_reboot_result(
 ) -> None:
     """按安装后的重启探测三态回写主机阶段。"""
     if reboot_required is True:
-        _record_host_result(
+        if _record_host_result(
             host,
             stage="pending_reboot",
             stage_color="warning",
             exit_code=exit_code,
             reason=f"安装完成，检测到需要重启（{check_reason}）",
-        )
+        ):
+            _store_host_boot_marker(host, f"install-marker:{host.task_id}:{host.target_id}")
         return
     if reboot_required is False:
         _record_host_result(
@@ -3168,7 +3199,7 @@ def _record_install_reboot_result(
             reason=f"安装完成，无需重启（{check_reason}）",
         )
         return
-    _record_host_result(
+    if _record_host_result(
         host,
         stage="pending_reboot",
         stage_color="warning",
@@ -3176,7 +3207,8 @@ def _record_install_reboot_result(
         reason=f"安装完成，但无法判断是否需要重启，已转为待重启（{check_reason}）",
         failed_stage="reboot_check",
         error_code="reboot_requirement_unknown",
-    )
+    ):
+        _store_host_boot_marker(host, f"install-marker:{host.task_id}:{host.target_id}")
 
 
 def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id: str, timeout: int) -> None:
@@ -3232,6 +3264,16 @@ def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id:
                 execution_id=execution_id,
             )
     elif _is_assess_success(result):
+        # 只有还在等重启的主机才需要多探测一次，用来识别平台外的重启；须先于合规汇总写入。
+        awaiting_hosts = list(
+            GovernanceTaskHost.objects.filter(
+                target_id=target.id,
+                stage="pending_reboot",
+                task__task_type=GovernanceTaskType.INSTALL,
+            ).exclude(boot_marker_before="")
+        )
+        if len(load_rebooted_install_host_ids(awaiting_hosts)) < len(awaiting_hosts):
+            _store_host_boot_marker(host, execution_id)
         written = _record_host_result(
             host,
             stage="completed",
@@ -3526,7 +3568,8 @@ def reconcile_host_result(task_id: int, target_id: int) -> None:
             reason="结果核验窗口已结束，仍无法确认实际执行结果，请人工确认",
             failed_stage=task.task_type,
             error_code=f"{task.task_type}_result_unknown",
-            can_retry=False,
+            # 重启结果不明按失败展示，要留重试入口；安装可能已生效，不能直接重装。
+            can_retry=task.task_type == GovernanceTaskType.REBOOT,
         )
 
     if _finalize_task_status(task):
@@ -3591,7 +3634,7 @@ def handle_host_execution_timeout(task_id: int, target_id: int) -> None:
         cancel_windows_host_jobs(task_id, target_id, scan=True)
     if should_reconcile:
         reconcile_governance_host.apply_async(args=[task_id, target_id])
-    _finalize_task_status(task)
+    finalize_governance_task(task.id)
 
 
 def _finalize_task_status(task: GovernanceTask) -> bool:
@@ -3675,6 +3718,14 @@ def is_chain_overdue(task: GovernanceTask, now=None) -> bool:
 def _schedule_auto_reboot(install_task: GovernanceTask) -> None:
     """install 任务开启自动重启时，为安装成功的主机创建 reboot 任务。"""
     if is_chain_overdue(install_task):
+        reason = "治理链路已超过时限，未自动重启。请手动重启后再验证。"
+        install_task.host_results.filter(stage="pending_reboot").exclude(
+            error_code="reboot_requirement_unknown",
+        ).update(
+            error_code="chain_overdue",
+            reason=reason,
+            updated_at=timezone.now(),
+        )
         logger.warning(
             "[auto_reboot] install_task=%s 治理链路已超期，不再创建新的自动重启任务",
             install_task.id,
