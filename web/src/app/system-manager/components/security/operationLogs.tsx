@@ -18,11 +18,21 @@ import {
   type OperationLogDetailView,
   type OperationOutcome,
 } from '@/app/system-manager/utils/operationLogDetail';
+import {
+  AUDIT_LOG_DEFAULT_RANGE_MINUTES,
+  countAppliedMoreFilters,
+  freshAuditLogDefaultRange,
+  resolveAuditLogTimeRange,
+  type TimeSelectorHandle,
+} from '@/app/system-manager/utils/auditLogQuery';
 import CustomTable from '@/components/custom-table';
 import FilterToolbar from '@/components/filter-toolbar';
 import SystemManagerFillTable from '@/app/system-manager/components/system-manager-fill-table';
 import TimeSelector from '@/components/time-selector';
 import { resolveAppDisplayName } from '@/utils/appDisplayName';
+import AuditLogMoreFilters from './auditLogMoreFilters';
+import AuditLogQuickFilterCell from './auditLogQuickFilterCell';
+import AuditLogStatusTooltip from './auditLogStatusTooltip';
 
 const EMPTY_FILTERS = {
   username: '',
@@ -31,6 +41,8 @@ const EMPTY_FILTERS = {
   target: '',
   outcome: '',
 };
+
+const MORE_FILTER_KEYS = ['actionType', 'outcome'] as const;
 
 interface OperationLog {
   id: number;
@@ -57,19 +69,22 @@ const OperationLogs: React.FC = () => {
   const { convertToLocalizedTime } = useLocalizedTime();
   const { clientData } = useClientData();
   const { selectedGroup } = useUserInfoContext();
-  const timeSelectorRef = useRef<any>(null);
+  const timeSelectorRef = useRef<TimeSelectorHandle>(null);
   const table = useAuditLogTable<OperationLog>(20, t);
   const { pagination, detailRecord } = table;
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const [timeRange, setTimeRange] = useState<number[]>([]);
+  const [draftFilters, setDraftFilters] = useState(EMPTY_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState(EMPTY_FILTERS);
+  const [draftTimeRange, setDraftTimeRange] = useState<number[]>(freshAuditLogDefaultRange);
+  const [appliedTimeRange, setAppliedTimeRange] = useState<number[]>(freshAuditLogDefaultRange);
+  const [timeSelectorKey, setTimeSelectorKey] = useState(0);
 
   const { getOperationLogs, exportOperationLogs } = useSecurityApi();
 
   const fetchOperationLogs = (
     page = 1,
     pageSize = pagination.pageSize,
-    nextFilters = filters,
-    nextTimeRange = timeRange,
+    nextFilters = appliedFilters,
+    nextTimeRange = appliedTimeRange,
   ) => table.loadPage(
     page,
     pageSize,
@@ -84,28 +99,58 @@ const OperationLogs: React.FC = () => {
     if (!selectedGroup?.id) {
       return;
     }
-    fetchOperationLogs(1);
+    fetchOperationLogs(1, pagination.pageSize, EMPTY_FILTERS, appliedTimeRange);
   }, [selectedGroup?.id]);
 
+  const applyQuery = (
+    nextFilters = draftFilters,
+    nextTimeRange = resolveAuditLogTimeRange(timeSelectorRef.current?.getValue?.(), draftTimeRange),
+  ) => {
+    setDraftFilters(nextFilters);
+    setAppliedFilters(nextFilters);
+    setDraftTimeRange(nextTimeRange);
+    setAppliedTimeRange(nextTimeRange);
+    fetchOperationLogs(1, pagination.pageSize, nextFilters, nextTimeRange);
+  };
+
   const handleSearch = () => {
-    fetchOperationLogs(1, pagination.pageSize);
+    applyQuery();
   };
 
   const handleReset = () => {
-    setFilters(EMPTY_FILTERS);
-    setTimeRange([]);
-    if (timeSelectorRef.current?.reset) {
-      timeSelectorRef.current.reset();
-    }
-    fetchOperationLogs(1, pagination.pageSize, EMPTY_FILTERS, []);
+    const range = freshAuditLogDefaultRange();
+    setDraftFilters(EMPTY_FILTERS);
+    setAppliedFilters(EMPTY_FILTERS);
+    setDraftTimeRange(range);
+    setAppliedTimeRange(range);
+    setTimeSelectorKey((key) => key + 1);
+    fetchOperationLogs(1, pagination.pageSize, EMPTY_FILTERS, range);
+  };
+
+  const handleMoreFilterReset = () => {
+    const nextFilters = {
+      ...appliedFilters,
+      actionType: '',
+      outcome: '',
+    };
+    applyQuery(nextFilters, appliedTimeRange);
+  };
+
+  const handleQuickFilter = (patch: Partial<typeof EMPTY_FILTERS>) => {
+    applyQuery({ ...appliedFilters, ...patch }, appliedTimeRange);
   };
 
   const handleTimeChange = (range: number[]) => {
-    setTimeRange(range);
+    setDraftTimeRange(range);
   };
 
   const buildExportFilters = () => {
-    const params = buildOperationLogParams(filters, timeRange, pagination.current, pagination.pageSize);
+    const params = buildOperationLogParams(
+      appliedFilters,
+      appliedTimeRange,
+      pagination.current,
+      pagination.pageSize,
+    );
     delete params.page;
     delete params.page_size;
     return params;
@@ -131,6 +176,24 @@ const OperationLogs: React.FC = () => {
     if (outcome === 'accepted') return t('system.security.outcomeAccepted');
     return t('system.security.outcomeUnrecorded');
   };
+
+  const actionTypeLabel = (value: string) => {
+    if (value === 'create') return t('common.create');
+    if (value === 'update') return t('common.update');
+    if (value === 'delete') return t('common.delete');
+    if (value === 'execute') return t('common.execute');
+    return value;
+  };
+
+  const moreFilterCount = countAppliedMoreFilters(appliedFilters, [...MORE_FILTER_KEYS]);
+  const moreFilterSummaries = [
+    appliedFilters.actionType
+      ? { label: t('system.security.operationType'), value: actionTypeLabel(appliedFilters.actionType) }
+      : null,
+    appliedFilters.outcome
+      ? { label: t('system.security.executionResult'), value: formatOutcome(appliedFilters.outcome as OperationOutcome) }
+      : null,
+  ].filter((item): item is { label: string; value: string } => Boolean(item));
 
   const renderChangeSection = (view: OperationLogDetailView) => {
     const { changes } = view;
@@ -194,13 +257,28 @@ const OperationLogs: React.FC = () => {
     }),
     tableColumn('username', t('system.security.operator'), {
       width: 130,
+      render: (username: string) => (
+        <AuditLogQuickFilterCell
+          display={username}
+          filterValue={username}
+          label={t('system.security.quickFilter')}
+          onFilter={(value) => handleQuickFilter({ username: value })}
+        />
+      ),
     }),
     tableColumn('source_ip', t('system.security.sourceIp'), {
       width: 130,
     }),
     tableColumn('app_name', t('system.security.appName'), {
       width: 140,
-      render: (_: string, record: OperationLog) => formatRecorded(formatAppName(record)),
+      render: (_: string, record: OperationLog) => (
+        <AuditLogQuickFilterCell
+          display={formatRecorded(formatAppName(record))}
+          filterValue={record.app}
+          label={t('system.security.quickFilter')}
+          onFilter={(value) => handleQuickFilter({ app: value })}
+        />
+      ),
     }),
     tableColumn('action_type_display', t('system.security.operationType'), {
       width: 120,
@@ -210,15 +288,25 @@ const OperationLogs: React.FC = () => {
       key: 'target',
       width: 150,
       ellipsis: true,
-      render: (_: unknown, record: OperationLog) =>
-        formatRecorded(buildOperationLogDetailView(record).targetName),
+      render: (_: unknown, record: OperationLog) => {
+        const targetName = buildOperationLogDetailView(record).targetName;
+        const filterValue = record.target_name || record.target_id || '';
+        return (
+          <AuditLogQuickFilterCell
+            display={formatRecorded(targetName)}
+            filterValue={targetName === UNRECORDED ? '' : filterValue}
+            label={t('system.security.quickFilter')}
+            onFilter={(value) => handleQuickFilter({ target: value })}
+          />
+        );
+      },
     },
     {
       title: t('system.security.executionResult'),
       key: 'outcome',
       width: 110,
       render: (_: unknown, record: OperationLog) => {
-        const outcome = buildOperationLogDetailView(record).outcome;
+        const detail = buildOperationLogDetailView(record);
         const colorMap: Record<OperationOutcome, string> = {
           success: 'success',
           failure: 'error',
@@ -226,9 +314,14 @@ const OperationLogs: React.FC = () => {
           unrecorded: 'default',
         };
         return (
-          <Tag color={colorMap[outcome] || 'default'} className="m-0">
-            {formatOutcome(outcome)}
-          </Tag>
+          <AuditLogStatusTooltip
+            enabled={detail.outcome === 'failure'}
+            title={detail.failureReason || t('system.security.outcomeUnrecorded')}
+          >
+            <Tag color={colorMap[detail.outcome] || 'default'} className="m-0">
+              {formatOutcome(detail.outcome)}
+            </Tag>
+          </AuditLogStatusTooltip>
         );
       },
     },
@@ -252,82 +345,92 @@ const OperationLogs: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full w-full">
-      <FilterToolbar className="w-full" contentClassName="w-full">
-        <Input
-          placeholder={t('system.security.operatorPlaceholder')}
-          aria-label={t('system.security.operatorPlaceholder')}
-          value={filters.username}
-          onChange={(e) => setFilters({ ...filters, username: e.target.value })}
-          allowClear
-          className="w-48"
-        />
-        <Input
-          placeholder={t('system.security.targetPlaceholder')}
-          aria-label={t('system.security.targetPlaceholder')}
-          value={filters.target}
-          onChange={(e) => setFilters({ ...filters, target: e.target.value })}
-          allowClear
-          className="w-48"
-        />
-        <Select
-          placeholder={t('system.security.operationModulePlaceholder')}
-          value={filters.app || undefined}
-          onChange={(value) => setFilters({ ...filters, app: value })}
-          allowClear
-          className="w-40"
-          options={clientData.map((item) => ({
-            label: resolveAppDisplayName(item, t),
-            value: item.name,
-          }))}
-        />
-        <Select
-          placeholder={t('system.security.operationTypePlaceholder')}
-          value={filters.actionType || undefined}
-          onChange={(value) => setFilters({ ...filters, actionType: value })}
-          allowClear
-          className="w-36"
-          options={[
-            { label: t('common.create'), value: 'create' },
-            { label: t('common.update'), value: 'update' },
-            { label: t('common.delete'), value: 'delete' },
-            { label: t('common.execute'), value: 'execute' },
-          ]}
-        />
-        <Select
-          placeholder={t('system.security.outcomePlaceholder')}
-          value={filters.outcome || undefined}
-          onChange={(value) => setFilters({ ...filters, outcome: value })}
-          allowClear
-          className="w-36"
-          options={[
-            { label: t('system.security.outcomeSuccess'), value: 'success' },
-            { label: t('system.security.outcomeFailure'), value: 'failure' },
-            { label: t('system.security.outcomeAccepted'), value: 'accepted' },
-            { label: t('system.security.outcomeUnrecorded'), value: 'unrecorded' },
-          ]}
-        />
-        <TimeSelector
-          ref={timeSelectorRef}
-          showTime
-          clearable
-          onlyTimeSelect
-          onChange={handleTimeChange}
-          defaultValue={{
-            selectValue: 7 * 24 * 60,
-            rangePickerVaule: null
-          }}
-        />
-        <div className="flex shrink-0 items-center gap-2">
+      <FilterToolbar align="between" className="w-full" contentClassName="w-full">
+        <div className="flex flex-wrap items-center gap-3">
+          <Input
+            placeholder={t('system.security.operatorPlaceholder')}
+            aria-label={t('system.security.operatorPlaceholder')}
+            value={draftFilters.username}
+            onChange={(e) => setDraftFilters({ ...draftFilters, username: e.target.value })}
+            onPressEnter={handleSearch}
+            allowClear
+            className="w-48"
+          />
+          <Input
+            placeholder={t('system.security.targetPlaceholder')}
+            aria-label={t('system.security.targetPlaceholder')}
+            value={draftFilters.target}
+            onChange={(e) => setDraftFilters({ ...draftFilters, target: e.target.value })}
+            onPressEnter={handleSearch}
+            allowClear
+            className="w-48"
+          />
+          <Select
+            placeholder={t('system.security.operationModulePlaceholder')}
+            value={draftFilters.app || undefined}
+            onChange={(value) => setDraftFilters({ ...draftFilters, app: value || '' })}
+            allowClear
+            className="w-40"
+            options={clientData.map((item) => ({
+              label: resolveAppDisplayName(item, t),
+              value: item.name,
+            }))}
+          />
+          <TimeSelector
+            key={timeSelectorKey}
+            ref={timeSelectorRef}
+            showTime
+            clearable
+            onlyTimeSelect
+            onChange={handleTimeChange}
+            defaultValue={{
+              selectValue: AUDIT_LOG_DEFAULT_RANGE_MINUTES,
+              rangePickerVaule: null
+            }}
+          />
+          <AuditLogMoreFilters
+            count={moreFilterCount}
+            summaries={moreFilterSummaries}
+            onConfirm={handleSearch}
+            onReset={handleMoreFilterReset}
+          >
+            <Select
+              placeholder={t('system.security.operationTypePlaceholder')}
+              value={draftFilters.actionType || undefined}
+              onChange={(value) => setDraftFilters({ ...draftFilters, actionType: value || '' })}
+              allowClear
+              className="w-full"
+              options={[
+                { label: t('common.create'), value: 'create' },
+                { label: t('common.update'), value: 'update' },
+                { label: t('common.delete'), value: 'delete' },
+                { label: t('common.execute'), value: 'execute' },
+              ]}
+            />
+            <Select
+              placeholder={t('system.security.outcomePlaceholder')}
+              value={draftFilters.outcome || undefined}
+              onChange={(value) => setDraftFilters({ ...draftFilters, outcome: value || '' })}
+              allowClear
+              className="w-full"
+              options={[
+                { label: t('system.security.outcomeSuccess'), value: 'success' },
+                { label: t('system.security.outcomeFailure'), value: 'failure' },
+                { label: t('system.security.outcomeAccepted'), value: 'accepted' },
+                { label: t('system.security.outcomeUnrecorded'), value: 'unrecorded' },
+              ]}
+            />
+          </AuditLogMoreFilters>
           <Button icon={<SearchOutlined />} onClick={handleSearch}>
             {t('common.search')}
           </Button>
           <Button icon={<ReloadOutlined />} onClick={handleReset}>
             {t('common.reset')}
           </Button>
-          <Button icon={<DownloadOutlined />} loading={table.exporting} onClick={handleExport}>
-            {t('common.export')}
-          </Button>
         </div>
+        <Button icon={<DownloadOutlined />} loading={table.exporting} onClick={handleExport}>
+          {t('common.export')}
+        </Button>
       </FilterToolbar>
 
       <SystemManagerFillTable>

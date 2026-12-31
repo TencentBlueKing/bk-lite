@@ -21,8 +21,18 @@ import {
   openApiCallResultPositive,
   type OpenApiCallLogRow,
 } from '@/app/system-manager/utils/openapiCallLogs';
+import {
+  AUDIT_LOG_DEFAULT_RANGE_MINUTES,
+  countAppliedMoreFilters,
+  freshAuditLogDefaultRange,
+  resolveAuditLogTimeRange,
+  type TimeSelectorHandle,
+} from '@/app/system-manager/utils/auditLogQuery';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useTranslation } from '@/utils/i18n';
+import AuditLogMoreFilters from './auditLogMoreFilters';
+import AuditLogQuickFilterCell from './auditLogQuickFilterCell';
+import AuditLogStatusTooltip from './auditLogStatusTooltip';
 
 const TOKEN_KIND_OPTIONS = [
   { value: 'api_token', labelKey: 'system.security.credentialApiToken' },
@@ -50,16 +60,7 @@ const EMPTY_FILTERS = {
   outcome: undefined as string | undefined,
 };
 
-const DEFAULT_RANGE_MINUTES = 7 * 24 * 60;
-
-const freshDefaultRange = () => {
-  const end = dayjs().valueOf();
-  return [dayjs(end).subtract(DEFAULT_RANGE_MINUTES, 'minute').valueOf(), end];
-};
-
-interface TimeSelectorHandle {
-  getValue?: () => number[] | null;
-}
+const MORE_FILTER_KEYS = ['token_name', 'source_ip', 'http_status', 'credential_type', 'api_kind'] as const;
 
 const OpenApiCallLogs: React.FC = () => {
   const { t } = useTranslation();
@@ -68,9 +69,11 @@ const OpenApiCallLogs: React.FC = () => {
   const timeSelectorRef = useRef<TimeSelectorHandle>(null);
   const table = useAuditLogTable<OpenApiCallLogRow>(10, t);
   const { pagination, detailRecord } = table;
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [draftFilters, setDraftFilters] = useState(EMPTY_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState(EMPTY_FILTERS);
+  const [draftTimeRange, setDraftTimeRange] = useState<number[]>(freshAuditLogDefaultRange);
+  const [appliedTimeRange, setAppliedTimeRange] = useState<number[]>(freshAuditLogDefaultRange);
   const [timeSelectorKey, setTimeSelectorKey] = useState(0);
-  const [timeRange, setTimeRange] = useState<number[]>(freshDefaultRange);
 
   const apiKindLabel = (value?: string) => {
     const option = API_KIND_OPTIONS.find((item) => item.value === value);
@@ -92,8 +95,8 @@ const OpenApiCallLogs: React.FC = () => {
   const buildParams = (
     page = 1,
     pageSize = pagination.pageSize,
-    nextFilters = filters,
-    nextRange = timeRange,
+    nextFilters = appliedFilters,
+    nextRange = appliedTimeRange,
   ) => {
     const params: Record<string, string | number> = {
       page,
@@ -117,8 +120,8 @@ const OpenApiCallLogs: React.FC = () => {
     pageSize = pagination.pageSize,
     next?: { filters?: typeof EMPTY_FILTERS; timeRange?: number[] },
   ) => {
-    const nextFilters = next?.filters ?? filters;
-    const nextRange = next?.timeRange ?? timeRange;
+    const nextFilters = next?.filters ?? appliedFilters;
+    const nextRange = next?.timeRange ?? appliedTimeRange;
     return table.loadPage(
       page,
       pageSize,
@@ -134,43 +137,97 @@ const OpenApiCallLogs: React.FC = () => {
     fetchLogs();
   }, []);
 
-  const resolveTimeRange = () => {
-    const value = timeSelectorRef.current?.getValue?.();
-    if (Array.isArray(value) && value.length === 2 && value[0] && value[1]) {
-      return value as number[];
-    }
-    return timeRange;
+  const applyQuery = (
+    nextFilters = draftFilters,
+    nextTimeRange = resolveAuditLogTimeRange(timeSelectorRef.current?.getValue?.(), draftTimeRange),
+  ) => {
+    setDraftFilters(nextFilters);
+    setAppliedFilters(nextFilters);
+    setDraftTimeRange(nextTimeRange);
+    setAppliedTimeRange(nextTimeRange);
+    fetchLogs(1, pagination.pageSize, { filters: nextFilters, timeRange: nextTimeRange });
   };
 
   const handleSearch = () => {
-    const range = resolveTimeRange();
-    setTimeRange(range);
-    fetchLogs(1, pagination.pageSize, { timeRange: range });
+    applyQuery();
   };
 
   const handleReset = () => {
-    const range = freshDefaultRange();
-    setFilters(EMPTY_FILTERS);
-    setTimeRange(range);
+    const range = freshAuditLogDefaultRange();
+    setDraftFilters(EMPTY_FILTERS);
+    setAppliedFilters(EMPTY_FILTERS);
+    setDraftTimeRange(range);
+    setAppliedTimeRange(range);
     setTimeSelectorKey((key) => key + 1);
     fetchLogs(1, pagination.pageSize, { filters: EMPTY_FILTERS, timeRange: range });
+  };
+
+  const handleMoreFilterReset = () => {
+    applyQuery({
+      ...appliedFilters,
+      token_name: '',
+      source_ip: '',
+      http_status: '',
+      credential_type: undefined,
+      api_kind: undefined,
+    }, appliedTimeRange);
+  };
+
+  const handleQuickFilter = (patch: Partial<typeof EMPTY_FILTERS>) => {
+    applyQuery({ ...appliedFilters, ...patch }, appliedTimeRange);
   };
 
   const handleExport = () =>
     table.exportRows(exportOpenApiCallLogs, buildParams, 'openapi_call_logs');
 
+  const moreFilterCount = countAppliedMoreFilters(appliedFilters, [...MORE_FILTER_KEYS]);
+  const moreFilterSummaries = [
+    appliedFilters.token_name
+      ? { label: t('system.security.secretName'), value: appliedFilters.token_name }
+      : null,
+    appliedFilters.source_ip
+      ? { label: t('system.security.sourceIp'), value: appliedFilters.source_ip }
+      : null,
+    appliedFilters.http_status
+      ? { label: t('system.security.httpStatus'), value: appliedFilters.http_status }
+      : null,
+    appliedFilters.credential_type
+      ? {
+        label: t('system.security.tokenKind'),
+        value: t(TOKEN_KIND_OPTIONS.find((item) => item.value === appliedFilters.credential_type)?.labelKey || ''),
+      }
+      : null,
+    appliedFilters.api_kind
+      ? { label: t('system.security.apiKind'), value: apiKindLabel(appliedFilters.api_kind) }
+      : null,
+  ].filter((item): item is { label: string; value: string } => Boolean(item));
+
   const columns: ColumnsType<OpenApiCallLogRow> = [
     recordColumn('created_at', t('system.security.operationTime'), {
-      width: 148,
+      width: 180,
       render: (text: string) => convertToLocalizedTime(text),
     }),
     recordColumn('username', t('system.security.callAccount'), {
       width: 140,
-      render: (text: string) => text || '',
+      render: (text: string) => (
+        <AuditLogQuickFilterCell
+          display={text || ''}
+          filterValue={text}
+          label={t('system.security.quickFilter')}
+          onFilter={(value) => handleQuickFilter({ username: value })}
+        />
+      ),
     }),
     recordColumn('source_ip', t('system.security.sourceIp'), {
       width: 108,
-      render: (text: string) => text || '--',
+      render: (text: string) => (
+        <AuditLogQuickFilterCell
+          display={text || '--'}
+          filterValue={text}
+          label={t('system.security.quickFilter')}
+          onFilter={(value) => handleQuickFilter({ source_ip: value })}
+        />
+      ),
     }),
     recordColumn('method', t('system.security.apiCallMethod'), {
       width: 88,
@@ -181,13 +238,20 @@ const OpenApiCallLogs: React.FC = () => {
       ellipsis: true,
       render: (path: string) =>
         path ? (
-          <Typography.Text
-            className="max-w-full"
-            copyable
-            onClick={(event) => event.stopPropagation()}
-          >
-            {path}
-          </Typography.Text>
+          <AuditLogQuickFilterCell
+            display={(
+              <Typography.Text
+                className="max-w-full"
+                copyable
+                onClick={(event) => event.stopPropagation()}
+              >
+                {path}
+              </Typography.Text>
+            )}
+            filterValue={path}
+            label={t('system.security.quickFilter')}
+            onFilter={(value) => handleQuickFilter({ path: value })}
+          />
         ) : (
           '--'
         ),
@@ -196,11 +260,20 @@ const OpenApiCallLogs: React.FC = () => {
       title: t('system.security.apiCallResult'),
       key: 'result',
       width: 120,
-      render: (_: unknown, record: OpenApiCallLogRow) => (
-        <Tag className="m-0" color={openApiCallResultPositive(record) ? 'green' : 'red'}>
-          {formatOpenApiCallResult(record, resultLabels)}
-        </Tag>
-      ),
+      render: (_: unknown, record: OpenApiCallLogRow) => {
+        const failed = record.call_result === 'failure' || record.call_result === 'auth_denied';
+        const reason = [
+          record.http_status == null ? null : `${t('system.security.httpStatus')}: ${record.http_status}`,
+          openApiCallErrorCode(record) ? `${t('system.security.errorCode')}: ${openApiCallErrorCode(record)}` : null,
+        ].filter(Boolean).join(' / ') || t('system.security.outcomeUnrecorded');
+        return (
+          <AuditLogStatusTooltip enabled={failed} title={reason}>
+            <Tag className="m-0" color={openApiCallResultPositive(record) ? 'green' : 'red'}>
+              {formatOpenApiCallResult(record, resultLabels)}
+            </Tag>
+          </AuditLogStatusTooltip>
+        );
+      },
     },
     recordColumn('http_status', t('system.security.httpStatus'), {
       width: 120,
@@ -235,103 +308,109 @@ const OpenApiCallLogs: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full w-full">
-      <FilterToolbar className="w-full" contentClassName="w-full">
-        <Input
-          placeholder={t('system.security.callAccount')}
-          aria-label={t('system.security.callAccount')}
-          className="w-40"
-          allowClear
-          value={filters.username}
-          onChange={(e) => setFilters({ ...filters, username: e.target.value })}
-        />
-        <Input
-          placeholder={t('system.security.apiCallRequest')}
-          aria-label={t('system.security.apiCallRequest')}
-          className="w-48"
-          allowClear
-          value={filters.path}
-          onChange={(e) => setFilters({ ...filters, path: e.target.value })}
-        />
-        <Input
-          placeholder={t('system.security.secretName')}
-          aria-label={t('system.security.secretName')}
-          className="w-40"
-          allowClear
-          value={filters.token_name}
-          onChange={(e) => setFilters({ ...filters, token_name: e.target.value })}
-        />
-        <Input
-          placeholder={t('system.security.sourceIp')}
-          aria-label={t('system.security.sourceIp')}
-          className="w-40"
-          allowClear
-          value={filters.source_ip}
-          onChange={(e) => setFilters({ ...filters, source_ip: e.target.value })}
-        />
-        <Input
-          placeholder={t('system.security.httpStatus')}
-          aria-label={t('system.security.httpStatus')}
-          className="w-32"
-          allowClear
-          value={filters.http_status}
-          onChange={(e) => setFilters({ ...filters, http_status: e.target.value })}
-        />
-        <Select
-          placeholder={t('system.security.tokenKind')}
-          className="w-36"
-          allowClear
-          value={filters.credential_type}
-          onChange={(value) => setFilters({ ...filters, credential_type: value })}
-          options={TOKEN_KIND_OPTIONS.map((item) => ({
-            value: item.value,
-            label: t(item.labelKey),
-          }))}
-        />
-        <Select
-          placeholder={t('system.security.apiKind')}
-          className="w-36"
-          allowClear
-          value={filters.api_kind}
-          onChange={(value) => setFilters({ ...filters, api_kind: value })}
-          options={API_KIND_OPTIONS.map((item) => ({
-            value: item.value,
-            label: t(item.labelKey),
-          }))}
-        />
-        <Select
-          placeholder={t('system.security.apiCallResult')}
-          className="w-32"
-          allowClear
-          value={filters.outcome}
-          onChange={(value) => setFilters({ ...filters, outcome: value })}
-          options={OUTCOME_OPTIONS.map((item) => ({
-            value: item.value,
-            label: t(item.labelKey),
-          }))}
-        />
-        <TimeSelector
-          key={timeSelectorKey}
-          ref={timeSelectorRef}
-          showTime
-          clearable
-          onlyTimeSelect
-          onChange={setTimeRange}
-          defaultValue={{
-            selectValue: DEFAULT_RANGE_MINUTES,
-            rangePickerVaule: null,
-          }}
-        />
-        <div className="flex shrink-0 items-center gap-2">
+      <FilterToolbar align="between" className="w-full" contentClassName="w-full">
+        <div className="flex flex-wrap items-center gap-3">
+          <Input
+            placeholder={t('system.security.callAccount')}
+            aria-label={t('system.security.callAccount')}
+            className="w-40"
+            allowClear
+            value={draftFilters.username}
+            onChange={(e) => setDraftFilters({ ...draftFilters, username: e.target.value })}
+            onPressEnter={handleSearch}
+          />
+          <Input
+            placeholder={t('system.security.apiCallRequest')}
+            aria-label={t('system.security.apiCallRequest')}
+            className="w-48"
+            allowClear
+            value={draftFilters.path}
+            onChange={(e) => setDraftFilters({ ...draftFilters, path: e.target.value })}
+            onPressEnter={handleSearch}
+          />
+          <Select
+            placeholder={t('system.security.apiCallResult')}
+            className="w-32"
+            allowClear
+            value={draftFilters.outcome}
+            onChange={(value) => setDraftFilters({ ...draftFilters, outcome: value })}
+            options={OUTCOME_OPTIONS.map((item) => ({
+              value: item.value,
+              label: t(item.labelKey),
+            }))}
+          />
+          <TimeSelector
+            key={timeSelectorKey}
+            ref={timeSelectorRef}
+            showTime
+            clearable
+            onlyTimeSelect
+            onChange={setDraftTimeRange}
+            defaultValue={{
+              selectValue: AUDIT_LOG_DEFAULT_RANGE_MINUTES,
+              rangePickerVaule: null,
+            }}
+          />
+          <AuditLogMoreFilters
+            count={moreFilterCount}
+            summaries={moreFilterSummaries}
+            onConfirm={handleSearch}
+            onReset={handleMoreFilterReset}
+          >
+            <Input
+              placeholder={t('system.security.secretName')}
+              aria-label={t('system.security.secretName')}
+              allowClear
+              value={draftFilters.token_name}
+              onChange={(e) => setDraftFilters({ ...draftFilters, token_name: e.target.value })}
+            />
+            <Input
+              placeholder={t('system.security.sourceIp')}
+              aria-label={t('system.security.sourceIp')}
+              allowClear
+              value={draftFilters.source_ip}
+              onChange={(e) => setDraftFilters({ ...draftFilters, source_ip: e.target.value })}
+            />
+            <Input
+              placeholder={t('system.security.httpStatus')}
+              aria-label={t('system.security.httpStatus')}
+              allowClear
+              value={draftFilters.http_status}
+              onChange={(e) => setDraftFilters({ ...draftFilters, http_status: e.target.value })}
+            />
+            <Select
+              placeholder={t('system.security.tokenKind')}
+              className="w-full"
+              allowClear
+              value={draftFilters.credential_type}
+              onChange={(value) => setDraftFilters({ ...draftFilters, credential_type: value })}
+              options={TOKEN_KIND_OPTIONS.map((item) => ({
+                value: item.value,
+                label: t(item.labelKey),
+              }))}
+            />
+            <Select
+              placeholder={t('system.security.apiKind')}
+              className="w-full"
+              allowClear
+              value={draftFilters.api_kind}
+              onChange={(value) => setDraftFilters({ ...draftFilters, api_kind: value })}
+              options={API_KIND_OPTIONS.map((item) => ({
+                value: item.value,
+                label: t(item.labelKey),
+              }))}
+            />
+          </AuditLogMoreFilters>
           <Button icon={<SearchOutlined />} onClick={handleSearch}>
             {t('common.search')}
           </Button>
           <Button icon={<ReloadOutlined />} onClick={handleReset}>
             {t('common.reset')}
           </Button>
-          <Button icon={<DownloadOutlined />} loading={table.exporting} onClick={handleExport}>
-            {t('common.export')}
-          </Button>
         </div>
+        <Button icon={<DownloadOutlined />} loading={table.exporting} onClick={handleExport}>
+          {t('common.export')}
+        </Button>
       </FilterToolbar>
       <SystemManagerFillTable>
         <CustomTable
