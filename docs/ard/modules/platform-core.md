@@ -1,24 +1,69 @@
-# 平台基础能力模块架构与代码结构分析
+# 平台基础与请求入口
 
-## 当前代码入口
+代码基线 `0d906e18`。Django 装配应用和路由。Core 负责通用请求处理，业务模块决定能访问哪些资源、如何写入数据。排查时先区分普通接口、网关请求和探针，再沿各自的调用路径查证。
 
-本页覆盖公共模型、认证、RPC 与控制台。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+## 请求如何到达业务代码
 
-- [server/apps/base/urls.py](../../../server/apps/base/urls.py)。
-- [server/apps/base/models](../../../server/apps/base/models)。
-- [server/apps/core/urls.py](../../../server/apps/core/urls.py)。
-- [server/apps/core/models](../../../server/apps/core/models)。
-- [server/apps/core/tasks](../../../server/apps/core/tasks)。
-- [server/apps/core/celery.py](../../../server/apps/core/celery.py)。
-- [server/apps/console_mgmt/urls.py](../../../server/apps/console_mgmt/urls.py)。
-- [server/apps/console_mgmt/models](../../../server/apps/console_mgmt/models)。
-- [server/apps/console_mgmt/nats_api.py](../../../server/apps/console_mgmt/nats_api.py)。
+```mermaid
+flowchart TD
+    R["根路由"] --> H["/healthz 与 /readyz"]
+    R --> A["/api/v1/应用名/"]
+    R --> G["/openapi/v1/"]
+    H --> P["进程存活或依赖检查"]
+    A --> M["普通接口的认证与豁免判断"]
+    M --> V["应用视图与资源权限"]
+    G --> I["网关识别调用者"]
+    I --> D["端点注册表与权限校验"]
+    D --> F["已登记的业务函数"]
+    V --> S["业务服务与数据模型"]
+    F --> S
+```
+
+图中展示各入口的处理职责，省略了共用中间件和网关的元数据、代理鉴权等专用路由。
+
+| 入口 | 谁决定请求能否继续 | 证据 |
+|---|---|---|
+| 应用接口 | `APISecretMiddleware` 先处理 API 令牌。`AuthMiddleware.process_view` 检查豁免标记、路径和 `api_pass`，其余请求进入令牌认证。业务视图仍负责操作权限和数据范围。 | [执行顺序](../../../server/config/components/app.py) · [API 令牌](../../../server/apps/core/middlewares/api_middleware.py) · [视图认证](../../../server/apps/core/middlewares/auth_middleware.py) · [身份与权限](system-mgmt.md) |
+| 网关内部函数 | `invoke_view` 独立认证，按服务、子路径和请求方法查注册表。`dispatch` 校验调用范围、端点权限和参数，再注入调用上下文并执行函数。调用结束或出错时，视图在 `finally` 中发起审计。 | [路由](../../../server/apps/core/openapi/urls.py) · [视图](../../../server/apps/core/openapi/views.py) · [注册](../../../server/apps/core/openapi/decorators.py) · [分派](../../../server/apps/core/openapi/dispatcher.py) |
+| 存活和就绪探针 | 两个视图均标记 `login_exempt`。`/healthz` 直接返回 200。`/readyz` 检查数据库连接，共享缓存还要通过写后读校验。检查失败返回 503。 | [探针实现](../../../server/apps/base/health.py) · [故障和缓存用例](../../../server/apps/base/tests/unit/test_health_endpoints.py) |
+
+业务视图、网关和消息处理器可以复用同一个 Python 函数。函数能通过 [RPC](rpc.md) 调用，并不自动获得对外 HTTP 路径。内部函数通过 `@openapi_expose` 显式登记。网关启用调用超时后会尝试取消超时任务，正在运行的函数仍可能完成写入。外部服务转发另见[网关接入规则](../../openapi-gateway/openapi-gateway.md)。
+
+## 应用装配与数据归属
+
+[应用配置](../../../server/config/components/app.py)固定安装 `apps.base`、`apps.core` 和 `nats_client`。未指定 `INSTALL_APPS` 时，目录扫描跳过已装配的 `base`、`core` 和客户端包 `rpc`。指定列表时，仍纳入 `system_mgmt`、`console_mgmt` 和 `module_link`。企业授权模块另受[安装检测](../../../server/config/components/enterprise.py)控制。
+
+[根路由](../../../server/urls.py)遍历 Django 实际加载的 `apps.*`，导入其 `urls.py`。导入时抛出 `ModuleNotFoundError` 会跳过该应用的路由。排查路径缺失时，既要核对应用是否加载，也要检查路由模块的导入依赖。[代码索引](../code-index.md)只列出源码中的入口。
+
+| 数据 | 负责模块 | 使用方式 |
+|---|---|---|
+| Django 用户与 API 密钥 | [Base](../../../server/apps/base/models/user.py) | `AUTH_USER_MODEL` 指向 `base.User`。`UserAPISecret` 记录账号、域、绑定组织、期限和范围。 |
+| 账号状态、组织与授权 | [SystemMgmt](../../../server/apps/system_mgmt/models/) | [认证后端](../../../server/apps/core/backends.py)根据认证路径装配请求用户。账号所在域与当前操作组织是两个不同维度。 |
+| 控制台偏好 | [ConsoleMgmt](../../../server/apps/console_mgmt/models/user_preference.py) | `UserPreference` 的唯一键为用户名、域和偏好类型。切换布局不会覆盖当前组织偏好。 |
+
+## 同一账号刷新与换浏览器登录
+
+1. [顶栏布局选择器](../../../web/src/app/%28core%29/components/top-menu/user-info/layoutSwitcher.tsx#L84)先改变页面并尝试缓存布局和账号 ID。[浏览器](../../../web/src/utils/request.ts#L139)异步发送 `POST /api/proxy/console_mgmt/user_preferences/console_layout`。[Next.js 代理](../../../web/src/app/%28core%29/api/proxy/%5B...path%5D/route.ts#L68)补上尾斜杠，转发到 Django 的 `/api/v1/console_mgmt/user_preferences/console_layout/`。保存失败时页面保留刚选的布局，其他浏览器只能读到上次成功保存的偏好。
+2. [偏好视图](../../../server/apps/console_mgmt/viewsets/user_preference.py#L27)从请求用户取身份。[保存服务](../../../server/apps/console_mgmt/services/user_preference.py#L91)只接受 `classic` 和 `app-top`，按账号更新 `console_layout`。API Key 与识别为外部用途的令牌不能写入这项偏好。
+3. [登录信息接口](../../../server/apps/core/views/index_view.py#L767)对有权读取偏好的会话返回 `console_layout`。读取异常时该字段为空，其他登录信息仍可返回。
+4. [Web 会话恢复](../../../web/src/context/userInfo.tsx#L139)调用[布局选择函数](../../../web/src/console-layout/storage.ts#L85)。优先使用同账号有效本机值，其次是服务端值，再次是升级前无归属的旧值，最后回退到「应用顶栏」。退出清除本机布局和归属。升级兼容的产品约定见 [PRODUCT.md](../../../PRODUCT.md#控制台布局偏好)。
+
+[保存及隔离测试](../../../server/apps/console_mgmt/tests/test_user_preference.py)覆盖重复写入、读取异常和请求身份。[布局切换用例](../../../web/src/app/%28core%29/components/top-menu/user-info/__tests__/layoutSwitcher.test.tsx#L61)检查保存失败后页面的选择。[本机存储用例](../../../web/src/console-layout/__tests__/storage.test.ts)核对同账号刷新、跨账号和无归属旧值的优先级。
+
+## 容器启动与就绪
+
+[发布脚本](../../../server/support-files/release/startup.sh)默认执行迁移、缓存表创建和 [`batch_init`](../../../server/apps/core/management/commands/batch_init.py)。初始化先校验权限版本表可读，再按模块执行。迁移或 `batch_init` 命令失败会中断启动。`BK_SKIP_INIT=true` 时这些步骤由独立初始化容器承担。
+
+[发布脚本](../../../server/support-files/release/startup.sh#L37)把原始 `INSTALL_APPS` 交给 [`batch_init`](../../../server/apps/core/management/commands/batch_init.py#L39)。命令只初始化清单中有对应处理分支的模块。空值使用命令自己的默认清单，其中没有 `console_mgmt`。不能从 Django 已加载哪些应用推断哪些模块执行了初始化。
+
+每个应用副本仍收集静态资源、生成并检查进程配置，再启动 Supervisor。初始化期间不能等待同一容器内的 [NATS 监听器](rpc.md) 或 [Celery 消费者](celery-runtime.md)。HTTP 就绪探针不检查主题订阅、任务注册或队列消费。见[启动依赖](../../operations/server-startup-dependencies.md)及[启动顺序测试](../../../server/apps/core/tests/test_release_startup_service.py)。
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+历史图件记录生成时的实现。下方行号、风险和建议按原分析日期保留，不能据此判断当前状态。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/base/`、`server/apps/core/`、`server/apps/rpc/`、`server/apps/console_mgmt/`、`server/nats_client/`，以及它们与 SystemMgmt、对象存储、NATS 和外部 HTTP 的直接边界。
@@ -272,3 +317,5 @@ Adapter → AuthorizedActorContext → CapabilityRegistry/Policy
 8. 新的大 JSON/模型/报告制品只能保存显式 artifact reference；写入需可对账，读取需有流式与解压预算；
 9. token/API Secret 请求保持无状态，不能为每次 API 调用制造 Session 写；浏览器 Session 只在交互式登录边界创建；
 10. 公共抽象进入 `core` 前必须证明至少有两个真实调用方和稳定共同语义；不能为了复用几行代码把业务规则吸入平台层。
+
+</details>

@@ -19,8 +19,10 @@ ARD 按代码组织模块入口、数据流和依赖证据。当前代码、配�
 | [operation-analysis](modules/operation-analysis.md) | 数据源、画布与报表 |
 | [opspilot](modules/opspilot.md) | 模型接入、智能体、知识库与记忆 |
 | [patch-mgmt](modules/patch-mgmt.md) | 补丁、基线与治理执行 |
-| [platform-core](modules/platform-core.md) | 公共模型、认证、RPC 与控制台 |
-| [system-mgmt](modules/system-mgmt.md) | 身份、组织、权限与通知渠道 |
+| [platform-core](modules/platform-core.md) | 应用装配、请求入口、控制台偏好、启动与就绪 |
+| [system-mgmt](modules/system-mgmt.md) | 登录、会话、角色、组织数据范围和网关身份 |
+| [rpc](modules/rpc.md) | 进程内调用、NATS 请求与响应、监听器和 JetStream |
+| [celery-runtime](modules/celery-runtime.md) | 周期调度、任务路由、队列归属与并发预算 |
 | [rum](modules/rum.md) | 真实用户监控、回放与告警 |
 | [workflow](modules/workflow.md) | 工作流定义、执行及交付 |
 | [frontend](modules/frontend.md) | Web、移动端与嵌入式对话 |

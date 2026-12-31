@@ -1,20 +1,98 @@
-# SystemMgmt 模块架构与代码结构分析
+# 身份认证与权限
 
-## 当前代码入口
+代码基线 `0d906e18`。控制台登录后拿到 JWT。处理受保护请求时，Core 调用 SystemMgmt 验证凭据、读取账号和权限，再把用户交给业务视图。视图按操作检查菜单权限，按资源检查组织和数据规则。
 
-本页覆盖身份、组织、权限与通知渠道。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+[账号与组织模型](../../../server/apps/system_mgmt/models/user.py)用 `(username, domain)` 唯一标识账号。`User.group_list` 保存直属组织 ID，`role_list` 保存个人角色 ID。`Group.parent_id` 连接组织树，`Group.roles` 关联组织角色。下文的双租户用例以组织隔离业务数据，`domain` 用于区分账号。
 
-- [server/apps/system_mgmt/urls.py](../../../server/apps/system_mgmt/urls.py)。
-- [server/apps/system_mgmt/models](../../../server/apps/system_mgmt/models)。
-- [server/apps/system_mgmt/tasks.py](../../../server/apps/system_mgmt/tasks.py)。
-- [server/apps/system_mgmt/nats](../../../server/apps/system_mgmt/nats)。
-- [server/apps/system_mgmt/nats_api.py](../../../server/apps/system_mgmt/nats_api.py)。
+```mermaid
+flowchart TD
+    L[控制台登录] --> P[内置账号或认证绑定]
+    L --> R[其他域 RPC 认证]
+    R -->|匹配本地账号| J[登录 JWT]
+    P -->|需要二次验证| O[验证一次性口令]
+    P -->|可直接签发| J
+    O -->|通过| J
+    J --> A[AuthMiddleware 与 AuthBackend]
+    A --> V[SystemMgmt.verify_token]
+    V --> U[构造 request.user]
+    U --> B[业务视图检查菜单和数据范围]
+    G[OpenAPI Bearer 凭据] --> I[构造 CallerIdentity]
+    I --> D[网关检查调用范围和端点权限]
+```
+
+## 控制台登录与会话有效期
+
+[总路由](../../../server/urls.py)将 [Core 路由](../../../server/apps/core/urls.py)挂在 `/api/v1/core/`。以下登录接口都位于 `/api/v1/core/api/`。
+
+1. [`login`](../../../server/apps/core/views/index_view.py) 优先处理登录绑定。`login_with_binding` 调用[集成实例的认证能力](../../../server/apps/system_mgmt/services/login_auth_binding_service.py)。没有绑定时，`domain.com` 走[内置账号登录](../../../server/apps/system_mgmt/nats/login.py)，检查锁定、密码策略和账号状态。其他域由 `bk_lite_login` 查找[命名空间](../../../server/apps/system_mgmt/nats/settings.py)，再调用 `RpcClient.request`。
+2. 内置登录和[绑定登录](../../../server/apps/system_mgmt/services/login_auth_binding_service.py#L192)都检查一次性口令（OTP）。开启 OTP 且用户不在白名单时，`get_user_login_token` 先返回 `require_otp` 和 `challenge_id`。此时 `result=true`，还没有令牌。[`verify_otp_login/`](../../../server/apps/system_mgmt/nats/otp.py) 校验口令，成功后注销挑战并签发 JWT。[其他域的 RPC 认证](../../../server/apps/core/views/index_view.py#L1123)成功后，[`bk_lite_user_login`](../../../server/apps/system_mgmt/nats/login.py#L171) 按用户名和域查找本地账号并签发令牌，这条分支不发起本地 OTP 挑战。
+3. 内置账号密码错误时，[登录视图](../../../server/apps/core/views/index_view.py)返回 HTTP 200 和 `result=false`。签发成功时，视图返回 `data.token`，同时写入 HttpOnly Cookie `bklite_token`。后续 [Web 请求](../../../web/src/utils/request.ts)通过 `Authorization` 发送 Bearer 令牌。
+
+内置登录和令牌校验都经 [`SystemMgmt`](../../../server/apps/rpc/system_mgmt.py) 调用 [`AppClient.run`](../../../server/apps/rpc/base.py)。它在当前进程导入 [`nats_api`](../../../server/apps/system_mgmt/nats_api.py) 并直接执行函数。这两条路径不等待 NATS 响应。详见 [RPC 调用方式](rpc.md#客户端与消息格式)。
+
+| 事件 | 服务端处理 |
+|---|---|
+| 签发 | [`console_claims`](../../../server/apps/system_mgmt/utils/login_session.py) 写入账号主键 `user_id`、签发时间 `login_time`、令牌标识 `jti`、`token_use=console` 和到期时间 `exp`。绝对时限为 7 天。 |
+| 读取与续期 | [控制台](../../../web/src/context/userInfo.tsx)从 `login_info/` 读取 `idle_deadline`，有用户活动时调用 `POST login_session_heartbeat/`。[心跳](../../../server/apps/system_mgmt/utils/login_session.py)按 `jti` 更新活动时间，间隔不足 30 秒时沿用原值。空闲时限取 `login_expired_time`，默认 24 小时。普通请求不续期。心跳不换发 JWT，也不改变 `exp`。 |
+| 第三方兑换 | [`legacy_third_login_exchange`](../../../server/apps/core/views/index_view.py) 校验原令牌并消费兑换码，另签发有效期 24 小时的 `external` 令牌。它不计算控制台空闲时间，调用[心跳返回 401](../../../server/apps/system_mgmt/tests/test_login_idle_session_views.py)。 |
+| 改密 | [`_verify_token`](../../../server/apps/system_mgmt/nats/common.py) 拒绝 `login_time` 早于改密时间的 JWT，按秒比较。同秒签发的仍有效。[自助改密](../../../server/apps/system_mgmt/nats/login.py)核对调用人与目标账号后换发令牌。 |
+| 退出 | [`POST logout/`](../../../server/apps/core/views/index_view.py) 优先取 Cookie，缺失时取请求体的 `token`。[`revoke_token`](../../../server/apps/system_mgmt/nats/auth.py) 将该 `jti` 写入[黑名单](../../../server/apps/system_mgmt/utils/token_blacklist.py)直至 `exp`，并清除账号验证缓存。退出视图即使撤销失败也会删除 Cookie 并返回成功。 |
+
+活动缓存缺项时，[空闲校验](../../../server/apps/system_mgmt/utils/login_session.py)回退到 `login_time`。读取异常会使验证失败。写入异常只记录告警，客户端收到的期限可能没有写入缓存。
+
+## 受保护请求如何获得身份
+
+按[中间件顺序](../../../server/config/components/app.py)和[请求头配置](../../../server/config/components/drf.py)，普通接口有两条认证路径。
+
+- 携带 `Api-Authorization` 时，[APISecretMiddleware](../../../server/apps/core/middlewares/api_middleware.py) 先调用 [APISecretAuthBackend](../../../server/apps/core/backends.py)，按密钥绑定组织和账号所属组织的交集计算组织角色。成功后设置 `api_pass`，跳过登录 JWT 校验。无效密钥返回 403。
+- 其余非豁免请求由 [AuthMiddleware](../../../server/apps/core/middlewares/auth_middleware.py) 从 `Authorization` 取令牌，再调用 [AuthBackend](../../../server/apps/core/backends.py)。普通登录 JWT 通过 `verify_token` 校验。报表渲染令牌单独校验允许访问的范围。
+
+[`verify_token`](../../../server/apps/system_mgmt/nats/auth.py) 先检查签名、有效期、撤销与账号状态，再读取按用户名、域和权限版本缓存的授权信息。未命中时，`build_user_authorization_context` 组装组织、角色和菜单。[账号保存](../../../server/apps/system_mgmt/models/user.py)在事务内更新[权限版本](../../../server/apps/core/utils/permission_cache.py)，提交后清理旧缓存。
+
+`AuthBackend.set_user_info` 按用户名和域更新 [Django 用户](../../../server/apps/base/models/user.py)的组织和角色等字段。`permission`、`rules`、`role_ids` 和 `group_tree` 在请求期间挂到用户对象上。中间件调用 `auth.login` 后，业务视图通过 `request.user` 读取这些值。
+
+[登录认证中间件](../../../server/apps/core/middlewares/auth_middleware.py)对缺少或无效的凭据返回 401，改密失效时附 `PASSWORD_CHANGED`。[验令牌](../../../server/apps/system_mgmt/nats/common.py)发现账号已删除或 `disabled=true` 时，按用户不存在返回 460。传到中间件的数据库 `OperationalError`、`InterfaceError` 返回 503，其他传到该层的异常返回 500。
+
+## 菜单权限与组织数据范围
+
+- [角色计算](../../../server/apps/system_mgmt/nats/common.py)合并个人角色和活动直属组织的角色。[`inherited_role_ids`](../../../server/apps/core/utils/user_group.py) 逐级检查父组织的 `allow_inherit_roles`。不允许继承时停止向上取角色。组织树仍可显示没有授权的祖先节点。
+- [角色](../../../server/apps/system_mgmt/models/role.py)的 `menu_list` 关联菜单。[`HasPermission`](../../../server/apps/core/decorators/api_permission.py) 放行超级用户，其他用户须在对应应用拥有至少一项声明权限，否则返回 403。
+- [平台管理员和审计员](../../../server/apps/system_mgmt/services/platform_roles.py)在登录授权信息中可见全部活动组织。管理员优先，审计员只获得查看菜单。[`module_admin` 和 `module_auditor`](../../../server/apps/core/utils/module_scope.py) 只在对应应用扩展范围。另有旧式 `<app>--admin` 角色，[认证后端](../../../server/apps/core/backends.py)根据当前路由判断其超级用户标志。
+- [`resolve_current_team_data_scope`](../../../server/apps/core/utils/current_team_scope.py) 校验所选组织 `current_team` 仍有效，再由 [`get_authorized_groups_scoped`](../../../server/apps/system_mgmt/nats/users.py) 按账号和应用重算授权。普通用户开启 `include_children` 后只得到[已授权的活动子树节点](../../../server/apps/system_mgmt/utils/group_utils.py)。归档节点会截断路径。
+- 分配资源时，`validate_assignable_organizations` 另查 `get_assignable_groups`。普通用户的候选范围包含所属组织及其活动后代，可能比读取范围大。
+- [`UserRule`](../../../server/apps/system_mgmt/models/group_data_rule.py) 将账号关联到指定组织和应用的 `GroupDataRule`。填充 `request.user.rules` 的 [`get_user_rules`](../../../server/apps/system_mgmt/nats/permissions.py) 按用户名和组织查询，另含访客规则，未按域过滤。
+
+[业务数据规则查询](../../../server/apps/core/utils/permission_utils.py)会传入域。普通用户在授权范围内没有匹配规则时，[`get_user_rules_by_app`](../../../server/apps/system_mgmt/nats/permissions.py#L163) 返回范围内各组织的完整授权，[`get_user_rules_by_module`](../../../server/apps/system_mgmt/nats/permissions.py#L105) 返回空 `data` 并保留 `team` 供业务层过滤。
+
+例如 [`GET /api/v1/system_mgmt/group_data_rule/get_app_data/`](../../../server/apps/system_mgmt/urls.py) 查询 CMDB 资源时，[视图](../../../server/apps/system_mgmt/viewset/group_data_rule_viewset.py)先检查 `data_permission-View`，再校验表单的 `group_id`。无权访问返回 403。校验通过后，视图将该组织写入 `user_info.team`，不会用 Cookie 中的组织替换它。
+
+组织、会话和审计相关的产品约定见[身份与审计](../../design/product-decisions/identity-access-and-audit.md)。
+
+## 对外入口的身份边界
+
+[OpenAPI 路由](../../../server/apps/core/openapi/urls.py)单独挂在 `/openapi/v1/`。内部端点调用和 `_me` 虽豁免平台登录中间件，仍由 [`authenticate_request`](../../../server/apps/core/openapi/identity.py) 要求显式 Bearer 凭据，构造 `CallerIdentity`。
+
+- 登录 JWT 从 `verify_token` 取得组织列表。个人 API 令牌使用绑定组织。系统令牌要求 `X-BKLite-Acting-User` 和 `X-BKLite-Acting-Team`，并核对被代理账号和直属组织。[系统令牌](../../../server/apps/core/openapi/identity.py#L158)设置 `X-BKLite-Acting-Include-Children: 1` 时，`team_ids` 以指定组织开头，只追加已授权的后代组织。[个人令牌忽略该请求头](../../../server/apps/core/openapi/tests/test_system_token_auth.py#L262)。
+- [`dispatch`](../../../server/apps/core/openapi/dispatcher.py#L72) 对非 JWT 凭据检查令牌调用范围，再检查端点声明的菜单权限。注入组织列表时传入全部 `team_ids`。单独注入 `user_info` 时，个人和系统令牌强制用首个组织作为 `team`，登录 JWT 需显式指定组织。业务函数仍负责校验目标资源的组织归属。[网关错误码](../../../server/apps/core/openapi/envelope.py)将认证失败映射为 401，将调用范围、菜单或组织越权映射为 403。
+- 外部服务由 Traefik 调用 [`_auth`](../../../server/apps/core/openapi/views.py)。常规转发拒绝系统令牌，检查 API 令牌的服务范围，再校验服务要求的角色。已配置的 `callback_paths` 命中时走独立回调分支，跳过常规 Bearer 认证。
+
+## 可核验用例
+
+| 场景 | 测试断言 |
+|---|---|
+| [OTP 登录](../../../server/apps/system_mgmt/tests/test_otp_login_flow_service.py)与[空闲会话](../../../server/apps/system_mgmt/tests/test_login_idle_session_service.py) | 首次挑战响应没有令牌。普通请求不推进空闲期限，心跳按时间间隔合并。 |
+| [改密](../../../server/apps/system_mgmt/tests/test_password_change_revokes_login_tokens.py)与[退出](../../../server/apps/core/tests/views/test_logout_revokes_login_jwt.py) | 自助改密换发 JWT。退出撤销成功后，同一 JWT 调用 `_me` 从 200 变为 401，错误码为 `AUTH_INVALID`。 |
+| [认证故障](../../../server/apps/core/tests/test_auth_dependency_failure_service.py) | 数据库故障返回 503。构造错误响应时不触发惰性会话用户查询。 |
+| [组织树](../../../server/apps/system_mgmt/tests/test_group_utils.py)与[数据规则](../../../server/apps/system_mgmt/tests/test_org_scope_permissions.py) | 未获授权的父节点可见，`hasAuth=false`。表单指定未授权组织时，资源查询返回 403。 |
+| [系统令牌双租户](../../../server/apps/core/openapi/tests/test_system_token_tenant.py) | 两个组织共用同一系统令牌，按被代理用户分别读取 CMDB 实例。用户与组织不匹配时返回 403 和 `TEAM_OUT_OF_SCOPE`。测试替换了 CMDB 实例存储查询。 |
+| [外部服务转发](../../../server/apps/core/openapi/tests/test_external_gateway.py)与[回调](../../../server/apps/core/openapi/tests/test_callback_auth.py) | 系统令牌访问普通外部服务返回 `ROLE_REQUIRED`。只有匹配的回调路径进入回调分支。 |
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+历史图件记录生成时的实现。下方行号、风险和建议按原分析日期保留，不能据此判断当前状态。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/system_mgmt/`，以及其直接依赖的 Django、数据库、Redis、NATS、Celery、外部身份目录和消息渠道边界。
@@ -419,3 +497,5 @@ Notification Delivery/Receipt
 ```
 
 前三项直接消除重复通知和远程信任风险；Application Interface 为后续事实迁移建立可控 seam；最后再替换 JSON 授权表示，能避免全仓消费者与数据库模型同时震荡。
+
+</details>
