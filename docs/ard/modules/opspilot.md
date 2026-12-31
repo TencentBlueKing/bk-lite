@@ -1,20 +1,66 @@
-# OpsPilot 模块架构与代码结构分析
+# OpsPilot 会话、智能体执行与知识管理
 
-## 当前代码入口
+代码基线 `0d906e18`。一次会话可以有多轮执行。平台保存会话、消息和运行事件，进入模型循环时才启动本轮 Pi 子进程。查阅已保存的回复、判断后台任务是否结束和确认工具有没有执行，需要分别查看消息、运行状态和工具回执。
 
-本页覆盖模型接入、智能体、知识库与记忆。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+```mermaid
+flowchart TD
+    U["测试窗口或平台右窗"] --> Q["提交会话队列"]
+    Q --> W["后台任务复核身份和配置"]
+    W --> C["准备本轮模型请求"]
+    I["IM 或兼容接口"] --> C
+    B["ChatFlow 智能体节点"] --> C
+    K["Wiki 已激活的页面版本"] --> C
+    M["渠道绑定的记忆空间"] --> C
+    C --> R["Python 宿主与本轮 Pi CLI"]
+    R -->|模型请求| L["服务端绑定的模型供应商"]
+    R -->|工具请求| T["工具准入与审批"]
+    T -->|调用结果| R
+    R --> E["运行事件流"]
+    E -->|后台轮次| A["事件持久化与轮次状态"]
+    E -->|同步或直接流式调用| H["汇总或流式返回"]
+```
 
-- [server/apps/opspilot/urls.py](../../../server/apps/opspilot/urls.py)。
-- [server/apps/opspilot/models](../../../server/apps/opspilot/models)。
-- [server/apps/opspilot/tasks](../../../server/apps/opspilot/tasks)。
-- [server/apps/opspilot/nats_api.py](../../../server/apps/opspilot/nats_api.py)。
+## 不同入口如何取得身份
 
-## 当前实现的校准
+[`LLMSkill`](../../../server/apps/opspilot/models/model_provider_mgmt.py#L244) 绑定模型、工具、技能包、Wiki 知识库及可选记忆空间。`team` 表示管理组织，`usage_team` 表示使用组织。模型选择器筛选已启用项时同时检查模型与供应商。
 
-原分析引用的 `utils/agent_factory.py`、`metis/llm/chain/node.py`、`views.py`、`utils/pending_hitl.py` 已不在当前模块。下文保留其历史分析位置，移除失效链接；这些路径对应的旧调用顺序和容量结论不能直接用于当前实现。先从 [代码索引](../code-index.md) 查找现有入口。
+| 入口 | 身份与执行路径 |
+|---|---|
+| 测试窗口、平台右窗 | [`conversation_runs/`](../../../server/apps/opspilot/views/conversation_runs.py#L19)要求有效登录用户，拒绝 `api_pass`。测试入口检查智能体配置访问权。平台入口检查渠道类型、启用状态、使用组织和会话归属。 |
+| OpenAI 兼容接口 | [`bot_mgmt/v1/chat/completions`](../../../server/apps/opspilot/views/chat_flow.py#L347)校验令牌，按名称或实例 ID 找智能体时，查询[管理组织](../../../server/apps/opspilot/views/chat_flow.py#L220)字段 `team`。[调用人快照](../../../server/apps/core/utils/caller_identity.py#L80)保留用户名、域和组织范围。API Secret 身份使用绑定组织，排除子组织。 |
+| ChatFlow | [NATS 触发](../../../server/apps/opspilot/nats_api.py#L274)先查找在线 Bot 的工作流。节点允许展示且传入参与用户时才创建 Web 会话。[智能体节点](../../../server/apps/opspilot/utils/chat_flow_utils/nodes/agent/agent.py#L317)传入绑定的 Wiki 知识库，仅在有快照时转交调用人身份。[Web 入口](../../../server/apps/opspilot/views/chat_flow.py#L524)提供快照，[NATS 输入](../../../server/apps/opspilot/nats_api.py#L310)只带组织、参与用户等字段，首位用户 ID 用于保存历史。 |
 
-运行边界见 [智能体运行时](opspilot-harness.md)和[上下文管理](context-management.md)。
+## 后台轮次何时结束
+
+1. [会话队列](../../../server/apps/opspilot/models/conversation_run.py#L10)按用户、组织、入口、目标和会话 ID 唯一定位。队列内用 `client_id` 去重，每轮有独立 `execution_id`。提交时冻结配置和页面上下文，配置快照加密保存。
+2. [事务提交后](../../../server/apps/opspilot/services/conversation_runs.py#L84)才投递队首任务。`opspilot_channel` 工作进程锁定队列领取本轮。[启动时](../../../server/apps/opspilot/services/conversation_execution.py#L216)重新取得用户并检查模型、工具、技能包和目标访问权。平台渠道读取当前会话历史，测试入口从已完成的轮次恢复历史。
+3. [后台消费者](../../../server/apps/opspilot/tasks/conversation_runs.py#L71)持续读取 AG-UI 事件，将事件写入 `ConversationEvent`。页面按 `after` 游标读取，关闭窗口不会停止任务。正常结束需要 `RUN_FINISHED`，平台入口还要收到助手消息已保存的回执。缺少结束事件或必需回执会判失败。
+4. [收尾逻辑](../../../server/apps/opspilot/services/conversation_runs.py#L518)核对执行 ID、清空快照，仅在 `completed` 后自动调度下一轮。等待选择、审批拒绝、失败和停止都会暂停队列。[恢复任务](../../../server/apps/opspilot/tasks/conversation_runs.py#L135)重新调度漏投的排队项。按[快照与心跳时限](../../../server/apps/opspilot/services/conversation_runs.py#L31)，排队超过 24 小时会[清空快照](../../../server/apps/opspilot/services/conversation_runs.py#L480)，活跃轮次超过 2 分钟未续租视为失联。两者都记为失败并暂停队列。
+
+## Pi 如何调用模型和工具
+
+[请求组装](../../../server/apps/opspilot/services/chat_service.py#L693)选择历史、处理图片、注入 Wiki 和记忆，按模型窗口预留输出预算。[运行时](opspilot-harness.md)的同步返回和 AG-UI 事件流共用 `run(request)`。旧报告引用的 `utils/agent_factory.py` 与 `utils/pending_hitl.py` 已移除。
+
+- [Pi 进程](../../../server/apps/opspilot/harness/pi_process.py#L113)在临时目录内运行，标准输入输出传送命令与事件。扩展通过独立本地通道把模型和工具请求交回 [Python 宿主](../../../server/apps/opspilot/harness/runner.py#L123)。普通对话以 `agent_settled` 判定模型循环收尾，退出时回收进程和目录。
+- [模型适配器](../../../server/apps/opspilot/harness/model.py#L55)按协议、地址、凭据和 TLS 设置发起请求。每次请求先核算历史、当前消息、图片和工具定义。本轮累计用量另行限制，见[上下文管理](context-management.md)。
+- [工具注册表](../../../server/apps/opspilot/harness/tools.py#L149)拒绝未激活的工具和重复调用 ID。已授权但尚未启用的工具可经 `tool_search` 启用。命中[审批配置](../../../server/apps/opspilot/services/pi_tools.py#L1371)时，执行 ID、节点 ID 和工具调用 ID 共同标识本次审批。后台审批超时按拒绝处理。
+- [大结果文件](../../../server/apps/opspilot/harness/workspace.py#L228)保存在本轮临时工作区。[会话附件](../../../server/apps/opspilot/services/chat_attachment_service.py#L207)另按所有者、组织和就绪状态校验。获准使用的 Python 或 Shell 由[本地子进程](../../../server/apps/opspilot/services/python_sandbox/runtime.py#L234)执行，工作目录不提供操作系统级租户隔离。相关限制见[执行与工具决策](../../design/product-decisions/opspilot-execution-and-tools.md)。
+
+## Wiki 的构建与读取
+
+[管理接口](../../../server/apps/opspilot/viewsets/wiki_team_scope.py#L78)按可访问的知识库限制列表与详情。资料进入构建队列后，[`opspilot_wiki` 任务](../../../server/apps/opspilot/tasks/wiki.py#L684)按知识库取得租约，串行领取资料。[资料构建](../../../server/apps/opspilot/services/wiki/generation_material_build_service.py#L82)校验任务固定的来源指纹和目录结构，生成候选版本。只有[激活成功](../../../server/apps/opspilot/services/wiki/generation_service.py#L751)后，读者才会看到新版本。
+
+聊天检索时按知识库[固定当前版本和目录结构](../../../server/apps/opspilot/services/wiki/active_generation_query_service.py#L68)。默认走关键词，选择[混合检索](../../../server/apps/opspilot/services/wiki/retrieval_service.py#L529)时合并关键词与向量召回，无向量时沿用关键词结果。问候语可跳过检索，命中页面的引用通过 `wiki_citations` 事件返回。
+
+## 长期记忆的归属
+
+[记忆读取](../../../server/apps/opspilot/services/skill_memory_service.py#L285)按个人身份或组织 ID 访问绑定空间。缺少组织 ID 时不读取团队记忆。读取失败时本轮省略记忆内容。达到设定轮数或会话空闲时，[维护任务](../../../server/apps/opspilot/tasks/memory.py#L857)处理上次写入位置之后的消息，完成后再次锁定会话，核对原位置再推进 `memory_written_message_id`。现有本地引擎与历史外部引擎方案的区别见[记忆空间决策](../../design/product-decisions/opspilot-memory-boundaries.md)。
+
+## 可核验用例
+
+- [调用人身份](../../../server/apps/opspilot/tests/test_caller_identity.py)、[模型筛选](../../../server/apps/opspilot/tests/test_llm_model_selection_filter.py)、[配置复核](../../../server/apps/opspilot/tests/test_conversation_execution_service.py)和[轮次状态](../../../server/apps/opspilot/tests/test_conversation_runs_service.py)覆盖权限撤销、重复提交、断流和停止。
+- [请求预算](../../../server/apps/opspilot/tests/test_chat_service_context_budget.py)、[业务工具](../../../server/apps/opspilot/tests/test_pi_business_tools.py)、[流程节点](../../../server/apps/opspilot/tests/test_workflow_agent_node_wiki_kb.py)和[引用事件](../../../server/apps/opspilot/tests/test_agui_chat_wiki_citations_dispatch.py)检查模型输入与事件交付。
+- [知识库权限](../../../server/apps/opspilot/tests/wiki/test_team_scope.py)、[构建队列](../../../server/apps/opspilot/tests/wiki/test_material_build_queue.py)、[混合检索](../../../server/apps/opspilot/tests/wiki/test_hybrid_retrieval.py)和[渠道记忆](../../../server/apps/opspilot/tests/test_skill_channel_memory.py)覆盖知识与记忆分属的访问范围。
 
 ## 主机容量规划助手
 
@@ -43,8 +89,12 @@ OpsPilot 模板目录提供「主机容量规划助手」，技能包目录提�
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+以下保留原分析日期、代码行号和图件。图中现状对应当时的代码，演进建议与待验收事项仍需单独核对。
+
+原分析中的 `utils/agent_factory.py`、`metis/llm/chain/node.py`、`views.py` 和 `utils/pending_hitl.py` 已移除。当前入口见上文和[代码索引](../code-index.md)。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/opspilot/`，以及其直接依赖的 Django、Celery、Redis、MinIO、LLM Provider、Metis/RAG、MCP、数据库、Kubernetes、Browser 和渠道边界。
@@ -507,3 +557,5 @@ infrastructure adapters ──────────────────�
 - Wiki：build lag、Generation activation、budget exhausted、failed stage、stale candidate；
 - HITL：pending age、cache miss recovery、重复决策、过期和错误路由；
 - Conversation：重复消息、幂等冲突、跨渠道映射失败和历史写入延迟。
+
+</details>

@@ -13,18 +13,18 @@ ARD 按代码组织模块入口、数据流和依赖证据。当前代码、配�
 | [cmdb](modules/cmdb.md) | 资产模型、实例关系、采集轮次、图写入与事件补偿 |
 | [job-mgmt](modules/job-mgmt.md) | 目标与凭据、脚本、Playbook、文件分发、取消与回调 |
 | [log](modules/log.md) | 日志接入、字段提取与查询、策略扫描、通知和关闭 |
-| [mlops](modules/mlops.md) | 数据集、训练与模型服务 |
+| [mlops](modules/mlops.md) | 数据集发布、训练调度、运行状态、模型服务与清理 |
 | [monitor](modules/monitor.md) | 监控实例与采集配置、指标授权、策略扫描和来源告警 |
 | [node-mgmt](modules/node-mgmt.md) | 控制器安装、节点身份与心跳、配置下发、节点退出与恢复 |
-| [operation-analysis](modules/operation-analysis.md) | 数据源、画布与报表 |
-| [opspilot](modules/opspilot.md) | 模型接入、智能体、知识库与记忆 |
+| [operation-analysis](modules/operation-analysis.md) | 画布与数据源、分享身份、报表订阅、渲染与投递 |
+| [opspilot](modules/opspilot.md) | 模型接入、会话执行、知识检索、工具调用与记忆 |
 | [patch-mgmt](modules/patch-mgmt.md) | 主机与基线、合规评估、风险选择、安装与重启验证 |
 | [platform-core](modules/platform-core.md) | 应用装配、请求入口、控制台偏好、启动与就绪 |
 | [system-mgmt](modules/system-mgmt.md) | 登录、会话、角色、组织数据范围和网关身份 |
 | [rpc](modules/rpc.md) | 进程内调用、NATS 请求与响应、监听器和 JetStream |
 | [celery-runtime](modules/celery-runtime.md) | 周期调度、任务路由、队列归属与并发预算 |
 | [rum](modules/rum.md) | 浏览器采集、会话与追踪、回放授权、告警和投递 |
-| [workflow](modules/workflow.md) | 工作流定义、执行及交付 |
+| [workflow](modules/workflow.md) | 定义与发布、触发、执行、产物和完成通知 |
 | [frontend](modules/frontend.md) | Web、移动端与嵌入式对话 |
 | [agents](modules/agents.md) | 采集、主机执行与安装 |
 | [algorithms](modules/algorithms.md) | 训练入口与服务构建 |

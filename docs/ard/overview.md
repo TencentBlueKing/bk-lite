@@ -1,6 +1,6 @@
 # BK-Lite 总体架构
 
-平台基础、资源与执行、观测数据与告警按 `0d906e18` 核对。其他模块保留各自的分析基线。源码入口和直接静态依赖见[代码索引](code-index.md)。
+平台基础、资源与执行、观测数据与告警、智能应用与业务编排按 `0d906e18` 核对。其他模块保留各自的分析基线。源码入口和直接静态依赖见[代码索引](code-index.md)。
 
 ## 运行边界
 
@@ -87,9 +87,38 @@ flowchart TD
 
 中心关闭时，[回写任务](../../server/apps/alerts/service/source_close_hook.py#L23)只处理[符合条件的监控和日志事件](../../server/apps/alerts/service/source_targets.py#L25)。通过推送来源和 `external_id` 找到原告警。中心状态、来源状态和回写结果需要分别核对。
 
+## 智能应用与业务编排
+
+编排中心按已发布的流程版本执行。OpsPilot 可以单独受理会话，也能作为流程中的一个执行单元。下图展示可选调用，实际可用工具取决于智能体配置、调用身份和业务授权。
+
+```mermaid
+flowchart TD
+    F["工作流触发"] --> W["Workflow 执行记录与版本快照"]
+    W --> C["Conductor 调度"]
+    C --> A["Worker 执行智能体原子"]
+    A --> P["OpsPilot 智能体节点"]
+    U["平台会话"] --> Q["OpsPilot 后台轮次"]
+    Q --> T["模型与获准工具"]
+    P --> T
+    T -->|时序预测| M["MLOps 模型服务"]
+    T -->|画布工具| O["运营分析画布与数据源"]
+    R["报表订阅到期"] --> E["报表执行与快照"]
+    E -->|受限取数| O
+    E --> D["PDF 渲染与投递"]
+```
+
+[智能体原子](../../server/apps/workflow/services/opspilot_atoms.py#L133)按组织解析智能体，调用 OpsPilot 的 `AgentNode`。流程执行 ID 和平台会话轮次 ID 分别由各自入口创建。工具调用也有自己的边界，[时序预测](../../server/apps/opspilot/metis/llm/tools/mlops/predict.py#L194)向已有模型服务请求结果，[画布工具](../../server/apps/opspilot/metis/llm/tools/ops_analysis_dashboard/__init__.py#L178)附带内部签名，按配置选择本地或远程调用。
+
+| 要确认的行为 | 从哪里查 |
+|---|---|
+| 关闭聊天窗口后是否继续运行 | [OpsPilot](modules/opspilot.md#后台轮次何时结束)按执行 ID 查运行状态、事件游标和消息保存回执。 |
+| 启动流程没收到引擎响应，能否重发 | [工作流](modules/workflow.md#启动回执丢失后如何找到原执行)先用关联 ID 核实引擎实例，再判断本地记录应如何推进。 |
+| 训练成功是否意味着可以预测 | [MLOps](modules/mlops.md#模型服务与预测)分开检查实验、模型版本、服务绑定和运行环境。 |
+| 分享能看画布，报表却没有送达 | [运营分析](modules/operation-analysis.md#订阅如何生成一份报告)按执行记录核对创建者权限、快照、PDF 和投递结果。分享访问使用另一套会话。 |
+
 ## 事实所有权
 
-CMDB 管理资产模型、实例和关系。NodeMgmt 维护节点与采集配置。JobMgmt 和 PatchMgmt 分别保存作业和补丁治理的执行结果。Monitor、Log、APM、RUM 各自管理观测配置、策略和来源告警，Alerts 处理统一事件、告警与事故。SystemMgmt 管理身份和组织，OpsPilot 管理智能体及知识上下文，MLOps 管理模型训练与服务，OperationAnalysis 管理数据源、画布和报表。对应模型、入口和历史数据流见 [模块索引](README.md#模块)。
+CMDB 管理资产模型、实例和关系。NodeMgmt 维护节点与采集配置。JobMgmt 和 PatchMgmt 分别保存作业和补丁治理的执行结果。Monitor、Log、APM、RUM 各自管理观测配置、策略和来源告警，Alerts 处理统一事件、告警与事故。SystemMgmt 管理身份和组织，OpsPilot 管理智能体及知识上下文，Workflow 管理工作流定义与执行记录，MLOps 管理模型训练与服务，OperationAnalysis 管理数据源、画布和报表。对应模型、入口和历史数据流见 [模块索引](README.md#模块)。
 
 `base` 提供 Django 用户模型，`core` 装配请求身份，`system_mgmt` 管理账号、组织与授权，`console_mgmt` 保存偏好。RPC 客户端、NATS 监听器和 Celery 工作进程负责调用或执行，业务数据归属仍由各模块的实现决定。
 
