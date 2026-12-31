@@ -70,16 +70,19 @@ const renderGraph = ({
   editing = false,
   share = false,
   config = linkConfig,
+  depth,
 }: {
   editing?: boolean;
   share?: boolean;
   config?: ValueConfig;
+  depth?: number;
 } = {}) => render(
   <IntlProvider locale="zh" messages={{}}>
     <ShareModeProvider value={share}>
       <InteractionSurfaceProvider editing={editing}>
         <ApplicationTopologyGraphView
           centerId="system-1"
+          depth={depth}
           usesScreenTheme
           shareMode={share}
           config={config}
@@ -167,5 +170,14 @@ describe('application topology node links', () => {
     expect(document.querySelector('.app3d-link-hover')).toBeNull();
     expect(fireEvent.contextMenu(serviceNode())).toBe(false);
     expect(screen.queryByRole('menuitem')).toBeNull();
+  });
+
+  it('hides empty layer labels beyond the selected expand depth', () => {
+    renderGraph({ depth: 1 });
+    expect(document.body.textContent).toContain('dashboard.applicationTopologyLayerSystem');
+    expect(document.body.textContent).toContain('dashboard.applicationTopologyLayerService');
+    expect(document.body.textContent).not.toContain('dashboard.applicationTopologyLayerHost');
+    expect(document.body.textContent).not.toContain('dashboard.applicationTopologyLayerAppService');
+    expect(document.body.textContent).not.toContain('dashboard.applicationTopologyLayerInfrastructure');
   });
 });
