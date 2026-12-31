@@ -482,11 +482,110 @@ def execute_governance_task(self, task_id: int) -> None:
         finalize_governance_task(task.id)
 
 
+def host_execution_blocked(task, target_id: int) -> bool:
+    """这台主机上是否已有应先执行的其他补丁任务。"""
+    from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType
+    from apps.patch_mgmt.models import GovernanceTaskHost
+
+    is_window = task.execution_mode == "window"
+    is_follow_up = task.parent_task_id is not None
+    # 自动重启和验证是上一步的延续，先于还没开始的窗口任务；其余按创建先后。
+    ahead = Q(task__created_at__lt=task.created_at) | Q(task__created_at=task.created_at, task_id__lt=task.id)
+    if is_follow_up:
+        ahead &= ~Q(stage="waiting", task__execution_mode="window", task__parent_task__isnull=True)
+    elif is_window:
+        ahead |= Q(task__parent_task__isnull=False)
+    # 立即安装还没结束时，重启先等它。还没开始的窗口安装不挡住重启。
+    if task.task_type == GovernanceTaskType.REBOOT:
+        ahead |= Q(task__task_type=GovernanceTaskType.INSTALL) & ~Q(stage="waiting", task__execution_mode="window")
+    blocked = (
+        GovernanceTaskHost.objects.filter(
+            target_id=target_id,
+            task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
+        )
+        .exclude(task_id=task.id)
+        .exclude(
+            stage__in=(
+                "completed",
+                "failed",
+                "cancelled",
+                "reboot_failed",
+                "pending_confirmation",
+            )
+        )
+        # 安装任务的待重启是在等用户；重启任务的待重启表示主机正在重启，仍算忙。
+        .exclude(Q(stage="pending_reboot") & ~Q(task__task_type=GovernanceTaskType.REBOOT))
+        .filter(ahead)
+    )
+    if blocked.exists():
+        return True
+    # 已经领走、正在执行的其他任务，即使创建得更晚，也不能再并行下发。
+    return (
+        GovernanceTaskHost.objects.filter(
+            target_id=target_id,
+            task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
+            stage__in=("scanning", "installing", "rebooting", "reconciling", "reboot_recovering"),
+        )
+        .exclude(task_id=task.id)
+        .exists()
+        or GovernanceTaskHost.objects.filter(
+            target_id=target_id,
+            task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
+            task__task_type=GovernanceTaskType.REBOOT,
+            stage="pending_reboot",
+        )
+        .exclude(task_id=task.id)
+        .exists()
+    )
+
+
+def _defer_or_fail_busy_host(task, target_id: int) -> None:
+    from apps.patch_mgmt.config import DISPATCH_TIMEOUT, get_host_task_limits
+    from apps.patch_mgmt.models import GovernanceTaskHost
+    from apps.patch_mgmt.services.patch_execution_service import finalize_governance_task
+
+    is_window = task.execution_mode == "window"
+    is_follow_up = task.parent_task_id is not None
+    retry_seconds = 10
+    now = timezone.now()
+    can_wait = is_window and (not task.execution_window_end or now <= task.execution_window_end)
+    if is_follow_up:
+        # 赶在派发超时之前放弃，让记录写明是主机忙。
+        can_wait = GovernanceTaskHost.objects.filter(
+            task=task,
+            target_id=target_id,
+            stage="waiting",
+            created_at__gt=now - timedelta(seconds=DISPATCH_TIMEOUT - retry_seconds),
+        ).exists()
+    if can_wait:
+        soft_limit, hard_limit = get_host_task_limits(task.task_type)
+        execute_governance_host.apply_async(
+            args=[task.id, target_id],
+            countdown=retry_seconds,
+            soft_time_limit=soft_limit,
+            time_limit=hard_limit,
+        )
+        logger.info(
+            "[execute_governance_host] 主机忙，稍后重试 task_id=%s target_id=%s",
+            task.id,
+            target_id,
+        )
+        return
+    GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="waiting").update(
+        stage="failed",
+        stage_color="error",
+        failed_stage="dispatch",
+        error_code="host_busy",
+        reason="主机正在执行其他补丁任务，未能在允许时间内开始",
+        can_retry=True,
+        updated_at=timezone.now(),
+    )
+    finalize_governance_task(task.id)
+
+
 @shared_task(max_retries=0)
 def execute_governance_host(task_id: int, target_id: int) -> None:
     """执行治理任务中的一台主机；不自动重试有副作用的操作。"""
-    from apps.patch_mgmt.config import DISPATCH_TIMEOUT, get_host_task_limits
-    from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost
     from apps.patch_mgmt.services.patch_execution_service import finalize_governance_task, handle_host_execution_timeout, run_governance_host
     from apps.patch_mgmt.utils.i18n import patch_message
@@ -518,71 +617,14 @@ def execute_governance_host(task_id: int, target_id: int) -> None:
             )
             return
 
-        is_window = task.execution_mode == "window"
-        is_follow_up = task.parent_task_id is not None
-        # 自动重启和验证是上一步的延续，先于还没开始的窗口任务；其余按创建先后。
-        ahead = Q(task__created_at__lt=task.created_at) | Q(task__created_at=task.created_at, task_id__lt=task.id)
-        if is_follow_up:
-            ahead &= ~Q(stage="waiting", task__execution_mode="window", task__parent_task__isnull=True)
-        elif is_window:
-            ahead |= Q(task__parent_task__isnull=False)
-        blocking = (
-            GovernanceTaskHost.objects.filter(
-                target_id=target_id,
-                task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
-            )
-            .exclude(task_id=task.id)
-            .exclude(
-                stage__in=(
-                    "completed",
-                    "failed",
-                    "cancelled",
-                    "reboot_failed",
-                    "pending_confirmation",
-                )
-            )
-            # 安装任务的待重启是在等用户；重启任务的待重启表示主机正在重启，仍算忙。
-            .exclude(Q(stage="pending_reboot") & ~Q(task__task_type=GovernanceTaskType.REBOOT))
-            .filter(ahead)
-            .exists()
-        )
-        if blocking:
-            retry_seconds = 10
-            now = timezone.now()
-            can_wait = is_window and (not task.execution_window_end or now <= task.execution_window_end)
-            if is_follow_up:
-                # 赶在派发超时之前放弃，让记录写明是主机忙。
-                can_wait = GovernanceTaskHost.objects.filter(
-                    task=task,
-                    target_id=target_id,
-                    stage="waiting",
-                    created_at__gt=now - timedelta(seconds=DISPATCH_TIMEOUT - retry_seconds),
-                ).exists()
-            if can_wait:
-                soft_limit, hard_limit = get_host_task_limits(task.task_type)
-                execute_governance_host.apply_async(
-                    args=[task.id, target_id],
-                    countdown=retry_seconds,
-                    soft_time_limit=soft_limit,
-                    time_limit=hard_limit,
-                )
-                logger.info(
-                    "[execute_governance_host] 主机忙，稍后重试 task_id=%s target_id=%s",
-                    task.id,
-                    target_id,
-                )
-                return
-            GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="waiting").update(
-                stage="failed",
-                stage_color="error",
-                failed_stage="dispatch",
-                error_code="host_busy",
-                reason="主机正在执行其他补丁任务，未能在允许时间内开始",
-                can_retry=True,
-                updated_at=timezone.now(),
-            )
+        if host_execution_blocked(task, target_id):
+            _defer_or_fail_busy_host(task, target_id)
             return
         run_governance_host(task, target_id)
+        # 领取之后再看一次：检查通过到领取之间，另一台任务可能已经开始。
+        current = GovernanceTaskHost.objects.filter(task=task, target_id=target_id).first()
+        if current and current.stage == "waiting" and host_execution_blocked(task, target_id):
+            _defer_or_fail_busy_host(task, target_id)
     except SoftTimeLimitExceeded:
         logger.warning(
             "[execute_governance_host] 主机子任务触发 soft time limit: task_id=%s target_id=%s",

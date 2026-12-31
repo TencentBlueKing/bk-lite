@@ -212,7 +212,11 @@ class _RemediationIndex:
         self._host_by_task_target = {(host.task_id, host.target_id): host for host in hosts}
         install_task_ids = {task.id for task in tasks_newest_first if task.task_type == GovernanceTaskType.INSTALL}
         self._rebooted_host_ids = load_rebooted_install_host_ids(
-            host for host in hosts if host.task_id in install_task_ids and host.stage == "pending_reboot" and host.boot_marker_before
+            host
+            for host in hosts
+            if host.task_id in install_task_ids
+            and host.stage == "pending_reboot"
+            and (host.boot_marker_before or host.error_code in {"install_boot_marker_unavailable", "reboot_requirement_unknown"})
         )
 
     def latest(self, target_id: int, patch_id: int, task_type: str, statuses: tuple[str, ...]):
@@ -259,7 +263,11 @@ class _RemediationIndex:
 
     def awaits_reboot(self, install_host: GovernanceTaskHost) -> bool:
         """确知安装后还没重启。没有启动标识的旧记录无从判断，不算确知。"""
-        return bool(install_host.boot_marker_before) and install_host.id not in self._rebooted_host_ids
+        if install_host.id in self._rebooted_host_ids:
+            return False
+        if install_host.boot_marker_before:
+            return True
+        return install_host.error_code in {"install_boot_marker_unavailable", "reboot_requirement_unknown"}
 
 
 def _load_remediation_index(target_ids: list[int] | None) -> _RemediationIndex:

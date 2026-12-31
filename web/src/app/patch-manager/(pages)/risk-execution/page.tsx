@@ -496,7 +496,7 @@ export default function RiskExecutionPage() {
     const riskId = riskDetail.id;
     // 与后端重试规则一致：重启记录，或安装后重启失败的记录，重试时直接重启主机。
     const rebootsNow = detailTask.task_type === 'reboot'
-      || (riskDetail.steps || []).some((step: any) => step.key === 'reboot' && step.status === 'failed');
+      || (riskDetail.steps || []).some((step: { key?: string; status?: string }) => step.key === 'reboot' && step.status === 'failed');
     const host = riskDetail.host_name || riskDetail.host_ip || '--';
     let content = t('patchManager.execution.retryInstallHelp', undefined, { host });
     if (rebootsNow) {

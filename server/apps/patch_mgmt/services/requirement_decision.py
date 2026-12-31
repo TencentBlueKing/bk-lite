@@ -209,6 +209,19 @@ def boot_marker_changed(before: str, current: str) -> bool:
         return before != current
 
 
+def _boot_time_after(marker: str, moment) -> bool:
+    """Windows 启动时间晚于给定时刻，说明这之后重启过。Linux 的 boot_id 无法这样比。"""
+    if not marker or moment is None:
+        return False
+    try:
+        boot = datetime.fromisoformat(marker)
+    except (TypeError, ValueError):
+        return False
+    if boot.tzinfo is None and getattr(moment, "tzinfo", None) is not None:
+        return False
+    return boot > moment
+
+
 def load_rebooted_install_host_ids(install_hosts) -> set[int]:
     """待重启的安装主机中，已有证据表明之后重启过的记录 ID。"""
     install_hosts = list(install_hosts)
@@ -225,14 +238,23 @@ def load_rebooted_install_host_ids(install_hosts) -> set[int]:
     )
     for target_id, created_at, task_type, marker in rows:
         evidence.setdefault(target_id, []).append((created_at, task_type, marker))
-    return {
-        host.id
-        for host in install_hosts
-        if any(
-            created_at > host.created_at and (task_type == GovernanceTaskType.REBOOT or boot_marker_changed(host.boot_marker_before, marker))
-            for created_at, task_type, marker in evidence.get(host.target_id, ())
-        )
+    finished = {
+        host.id: host.task.finished_at or host.updated_at
+        for host in GovernanceTaskHost.objects.filter(pk__in=[host.id for host in install_hosts]).select_related("task")
     }
+    rebooted = set()
+    for host in install_hosts:
+        for created_at, task_type, marker in evidence.get(host.target_id, ()):
+            if created_at <= host.created_at:
+                continue
+            if task_type == GovernanceTaskType.REBOOT or boot_marker_changed(host.boot_marker_before, marker):
+                rebooted.add(host.id)
+                break
+            # 安装时没留下启动标识时，Windows 仍可用之后读到的启动时间判断。
+            if not host.boot_marker_before and _boot_time_after(marker, finished.get(host.id)):
+                rebooted.add(host.id)
+                break
+    return rebooted
 
 
 def load_post_install_unknown_keys(snapshots, decisions) -> set[tuple[int, int]]:
