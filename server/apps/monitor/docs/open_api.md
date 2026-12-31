@@ -6,6 +6,31 @@
 
 GET 数组参数可使用逗号分隔。若实例 ID 自带逗号，按元素传 `instance_ids[]`，例如 `instance_ids%5B%5D=east%2C3&instance_ids%5B%5D=west` 表示 `["east,3", "west"]`。只有一个元素时也可这样传。同一请求不要混用两种格式。
 
+## 按窗口查询计数器增量
+
+`POST /openapi/v1/monitor/metrics/query`，使用 JSON 请求体。需要监控中心 `view_list-View` 权限。按令牌组织查找可见对象和实例。业务标签仅用于筛选，无法代替应用授权。门户后端应先核准用户可访问的项目及密钥，不能把共享网关的令牌发给终端用户。
+
+以下示例基于 BifrostGateway 的按密钥成功请求量，统计截至当前 7 天内两把虚拟密钥各自的成功请求增量。请替换实际实例、指标和标签值。删除 `group_by` 可合并两把密钥。切换 `window` 为 `24h` 或 `30d` 即可查询其他周期。
+
+```json
+{
+  "object_name": "BifrostGateway",
+  "instance_name": "http://gateway.example.com:7766/metrics",
+  "metric_name": "bifrost_request_count_by_key",
+  "window": "7d",
+  "filters": {"virtual_key_name": ["key-a", "key-b"]},
+  "group_by": ["virtual_key_name"],
+  "aggregation": "sum"
+}
+```
+
+- 必填 `instance_name`、`metric_name`、`window`。可选 `object_name` 用于消歧。窗口支持 5m、15m、30m、1h、6h、24h、7d、30d。
+- `filters` 最多 8 个已声明业务维度。每个维度接受一个精确字符串或 1～50 个字符串，每个最多 200 字符。同一维度的多个值取并集，维度之间取交集。组合查询受最终查询字节预算限制。
+- `group_by` 最多 4 个已声明业务维度，始终保留实例标识。先对每条原始序列计算一次窗口增量，再按本次请求指定的维度聚合。聚合方式支持 `sum`（默认）、`avg`、`min`、`max`。不会沿用原公式的分组。
+- 仅支持已登记的简单计数器，如 `requests_total_counter{__$labels__}`（名称以 `_counter` 或 `_total` 结尾）、单个 `increase(requests_total_counter{__$labels__}[1h])` 及其外层 `sum(...)` 或 `sum by (...) (...)`。本次窗口替代原回看周期。固定附加筛选、速率、比率和复合公式会被拒绝。调用方不能提交 SQL、PromQL 或自定义选择器。
+- 返回结构与 `instant-by-name` 相同。读取 `data.series[].labels`、`point.timestamp`、`point.value` 和 `data.unit`。空序列表示没有可用数据，`truncated=true` 表示分组结果不完整。窗口可能超出已有历史，接口不保证覆盖完整周期。
+- 成功次数不包含失败次数。统计总请求数或总 Token 时，分别为成功和失败、输入和输出登记简单计数器，分别查询同一窗口后按业务维度汇总。不要把多次滚动窗口结果沿时间相加。
+
 ## 指标历史
 
 `GET /openapi/v1/monitor/metrics/history` 需要 `monitor` 的 `view_list-View` 权限。必填监控对象 ID `monitor_obj_id`、指标名称 `metric`、起止时间 `start` 和 `end`、正整数秒或带单位的采样步长 `step`。可用 `instance_ids` 指定最多 100 个逗号分隔的实例 ID、名称或 IP。省略时只查询当前组织范围内有查看权限的实例。

@@ -91,6 +91,7 @@ from apps.monitor.openapi_service import (
     query_metric_range_by_name,
     search_policies,
 )
+from apps.monitor.openapi_window import MetricWindowQuerySerializer, query_metric_window
 from apps.monitor.operation_log import (
     describe_cluster_install_command,
     describe_create_cluster_collector,
@@ -239,6 +240,30 @@ def openapi_query_metric_range(
         start=start,
         end=end,
         step=step,
+    )
+
+
+@expose_monitor_api(
+    path="monitor/metrics/query",
+    method="POST",
+    schema=MetricWindowQuerySerializer,
+    response_schema=responses.NamedInstant,
+    permission="view_list-View",
+    summary=f"按已登记计数器、窗口和维度查询增量（{_ORG_SCOPE}）",
+)
+def openapi_query_metric_window(
+    instance_name, metric_name, window, object_name="", filters=None, group_by=None, aggregation="sum", *, team=None, user_info=None
+):
+    del user_info
+    return query_metric_window(
+        team=team,
+        instance_name=instance_name,
+        metric_name=metric_name,
+        object_name=object_name,
+        window=window,
+        filters=filters or {},
+        group_by=group_by or [],
+        aggregation=aggregation,
     )
 
 

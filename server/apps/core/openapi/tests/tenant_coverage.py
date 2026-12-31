@@ -341,6 +341,10 @@ TENANT_ISOLATION_COVERAGE = {
         "apps.monitor.tests.test_openapi_policy_admin::test_apply_without_confirm_token_is_rejected",
         "apps.monitor.tests.test_openapi_policy_admin::test_apply_forged_team_is_rejected",
     ],
+    "POST monitor/metrics/query": [
+        "apps.monitor.tests.test_openapi_gateway::test_metric_window_is_scoped_to_tenant",
+        "apps.monitor.tests.test_openapi_gateway::test_metric_window_rejects_unsafe_input",
+    ],
     "GET monitor/metrics/instant-by-name": [
         "apps.monitor.tests.test_openapi_gateway::test_api_tenant_can_query_own_metric_instant_by_name",
         "apps.monitor.tests.test_openapi_gateway::test_api_tenant_cannot_query_other_org_metric_by_name",
