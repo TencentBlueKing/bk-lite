@@ -138,7 +138,7 @@ def _lock_and_assert_hosts_available(target_ids: list[int], execution_mode: str)
         return
     from apps.patch_mgmt.services.governance_convergence import reconcile_stale_history
 
-    reconcile_stale_history(limit=1000, target_ids=target_ids)
+    reconcile_stale_history(limit=1000, target_ids=target_ids, continue_chain=True)
     busy = list(
         GovernanceTaskHost.objects.filter(
             target_id__in=target_ids,
@@ -562,14 +562,14 @@ def create_retry_task(
     host = original_task.host_results.filter(target_id=target_id).first()
 
     task_type = original_task.task_type
-    # 安装已完成、失败的是随后的自动重启时，重试只重启，不能再装一遍。
+    # 安装已完成、失败的是随后的自动重启时（含没来得及下发的），重试只重启，不能再装一遍。
     if (
         task_type == GovernanceTaskType.INSTALL
         and GovernanceTaskHost.objects.filter(
             task__parent_task=original_task,
             task__task_type=GovernanceTaskType.REBOOT,
             target_id=target_id,
-            stage__in=("reboot_failed", "pending_confirmation"),
+            stage__in=("failed", "reboot_failed", "pending_confirmation"),
         ).exists()
     ):
         if load_rebooted_install_host_ids([host] if host else []):

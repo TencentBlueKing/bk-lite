@@ -149,7 +149,7 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
             return access_error
         from apps.patch_mgmt.services.governance_convergence import reconcile_stale_history
 
-        reconcile_stale_history(limit=1000, target_ids=[target.id])
+        reconcile_stale_history(limit=1000, target_ids=[target.id], continue_chain=True)
         if GovernanceTaskHost.objects.filter(
             target_id=target.id,
             task__status__in=GovernanceTaskStatus.ACTIVE_STATES,

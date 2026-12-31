@@ -212,7 +212,11 @@ class _RemediationIndex:
         self._host_by_task_target = {(host.task_id, host.target_id): host for host in hosts}
         install_task_ids = {task.id for task in tasks_newest_first if task.task_type == GovernanceTaskType.INSTALL}
         self._rebooted_host_ids = load_rebooted_install_host_ids(
-            host for host in hosts if host.task_id in install_task_ids and host.stage == "pending_reboot" and host.boot_marker_before
+            host
+            for host in hosts
+            if host.task_id in install_task_ids
+            and host.stage == "pending_reboot"
+            and (host.boot_marker_before or host.error_code in {"install_boot_marker_unavailable", "reboot_requirement_unknown"})
         )
 
     def latest(self, target_id: int, patch_id: int, task_type: str, statuses: tuple[str, ...]):
@@ -241,9 +245,29 @@ class _RemediationIndex:
             patch_id,
         )
 
+    def install_awaiting_reboot(self, target_id: int, patch_id: int) -> GovernanceTask | None:
+        """确知还没重启的安装。之后失败或结果不明的重装不会取消它，成功的安装会取代它。"""
+        task = _latest_task_for_pair(
+            (
+                task
+                for task in self._tasks
+                if task.task_type == GovernanceTaskType.INSTALL
+                and task.status in GovernanceTaskStatus.TERMINAL_STATES
+                and getattr(self.host(task, target_id), "stage", None) in {"completed", "pending_reboot"}
+            ),
+            target_id,
+            patch_id,
+        )
+        host = self.host(task, target_id)
+        return task if host and host.stage == "pending_reboot" and self.awaits_reboot(host) else None
+
     def awaits_reboot(self, install_host: GovernanceTaskHost) -> bool:
         """确知安装后还没重启。没有启动标识的旧记录无从判断，不算确知。"""
-        return bool(install_host.boot_marker_before) and install_host.id not in self._rebooted_host_ids
+        if install_host.id in self._rebooted_host_ids:
+            return False
+        if install_host.boot_marker_before:
+            return True
+        return install_host.error_code in {"install_boot_marker_unavailable", "reboot_requirement_unknown"}
 
 
 def _load_remediation_index(target_ids: list[int] | None) -> _RemediationIndex:
@@ -336,7 +360,11 @@ def _compute_remediation(
     install_host = index.host(install_task, target_id)
     if install_host and not _task_finished_after_evaluation(install_task, evaluated_at):
         # 新评估会取代更早的安装结果，但不能取消确实还没做的重启。
-        if install_host.stage == "pending_reboot" and index.awaits_reboot(install_host):
+        awaiting_install = index.install_awaiting_reboot(target_id, patch_id)
+        if awaiting_install:
+            reboot_failed = bool(
+                reboot_host and reboot_host.stage in _FAILED_REBOOT_STAGES and not _task_finished_before(ended_reboot, awaiting_install)
+            )
             return RemediationStatus.FAILED if reboot_failed else RemediationStatus.PENDING_REBOOT
         install_host = None
     if install_host:

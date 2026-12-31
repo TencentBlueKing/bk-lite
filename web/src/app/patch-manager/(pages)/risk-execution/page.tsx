@@ -490,11 +490,32 @@ export default function RiskExecutionPage() {
     )) : items;
   }, [detailTask?.risk_items, riskSearch]);
 
-  const handleRetry = async () => {
+  const handleRetry = () => {
     if (!detailTask?.id || !riskDetail?.id) return;
-    await api.retryGovernanceTaskHost(detailTask.id, riskDetail.id);
-    message.success(t('patchManager.execution.retryStarted'));
-    await loadTaskDetail(detailTask.id);
+    const taskId = detailTask.id;
+    const riskId = riskDetail.id;
+    // 与后端重试规则一致：重启记录，或安装后重启失败的记录，重试时直接重启主机。
+    const rebootsNow = detailTask.task_type === 'reboot'
+      || (riskDetail.steps || []).some((step: { key?: string; status?: string }) => step.key === 'reboot' && step.status === 'failed');
+    const host = riskDetail.host_name || riskDetail.host_ip || '--';
+    let content = t('patchManager.execution.retryInstallHelp', undefined, { host });
+    if (rebootsNow) {
+      content = t('patchManager.execution.retryRebootHelp', undefined, { host });
+    } else if (detailTask.auto_reboot) {
+      content = t('patchManager.execution.retryInstallAutoRebootHelp', undefined, { host });
+    }
+    Modal.confirm({
+      title: t(rebootsNow ? 'patchManager.execution.retryRebootTitle' : 'patchManager.execution.retryInstallTitle'),
+      content,
+      okText: t(rebootsNow ? 'patchManager.execution.retryRebootOk' : 'patchManager.execution.retry'),
+      cancelText: t('patchManager.cancel'),
+      okButtonProps: { danger: rebootsNow },
+      onOk: async () => {
+        await api.retryGovernanceTaskHost(taskId, riskId);
+        message.success(t('patchManager.execution.retryStarted'));
+        await loadTaskDetail(taskId);
+      },
+    });
   };
 
   const handleCancel = async () => {
