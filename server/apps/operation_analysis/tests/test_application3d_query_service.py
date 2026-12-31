@@ -176,7 +176,7 @@ def test_system_status_filter_uses_system_own_status(monkeypatch):
     monkeypatch.setattr(
         Application3DQueryService,
         "_build_scope",
-        classmethod(lambda cls, request, apps: _scope(apps)),
+        classmethod(lambda cls, request, scoped_apps: _scope(scoped_apps)),
     )
 
     result = Application3DQueryService.wall(
@@ -217,7 +217,7 @@ def test_system_status_filter_matches_cmdb_enum_list(monkeypatch):
     monkeypatch.setattr(
         Application3DQueryService,
         "_build_scope",
-        classmethod(lambda cls, request, apps: _scope(apps)),
+        classmethod(lambda cls, request, scoped_apps: _scope(scoped_apps)),
     )
 
     result = Application3DQueryService.wall(
@@ -238,7 +238,7 @@ def test_unset_system_status_returns_all_visible_systems(monkeypatch):
     monkeypatch.setattr(
         Application3DQueryService,
         "_build_scope",
-        classmethod(lambda cls, request, apps: _scope(apps)),
+        classmethod(lambda cls, request, scoped_apps: _scope(scoped_apps)),
     )
 
     result = Application3DQueryService.wall(_request())
@@ -260,7 +260,7 @@ def test_empty_system_wall_and_detail_are_unknown_no_application(monkeypatch):
     scope = _scope(systems, complete_apps=[], empty_systems=[SYSTEM_A])
     monkeypatch.setattr(Application3DQueryService, "_filter_definition", classmethod(lambda cls: _filter_definition()))
     monkeypatch.setattr(Application3DQueryService, "_visible_applications", classmethod(lambda cls, request: systems))
-    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, apps: scope))
+    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, scoped_apps: scope))
     monkeypatch.setattr(Application3DQueryService, "_visible_application", classmethod(lambda cls, request, application_id: systems[0]))
     monkeypatch.setattr("apps.operation_analysis.services.application3d.query_service.ModelManage.search_model_attr", lambda model_id: [])
     monkeypatch.setattr(
@@ -287,7 +287,7 @@ def test_zero_hosts_is_unknown_no_host(monkeypatch):
     scope = _scope(systems, complete_apps=[], no_host_systems=[SYSTEM_A])
     monkeypatch.setattr(Application3DQueryService, "_filter_definition", classmethod(lambda cls: _filter_definition()))
     monkeypatch.setattr(Application3DQueryService, "_visible_applications", classmethod(lambda cls, request: systems))
-    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, apps: scope))
+    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, scoped_apps: scope))
     monkeypatch.setattr(Application3DQueryService, "_visible_application", classmethod(lambda cls, request, application_id: systems[0]))
     monkeypatch.setattr("apps.operation_analysis.services.application3d.query_service.ModelManage.search_model_attr", lambda model_id: [])
     monkeypatch.setattr(
@@ -315,7 +315,7 @@ def test_active_alert_aggregation(monkeypatch):
     monkeypatch.setattr(
         Application3DQueryService,
         "_build_scope",
-        classmethod(lambda cls, request, apps: _scope(apps)),
+        classmethod(lambda cls, request, scoped_apps: _scope(scoped_apps)),
     )
     monkeypatch.setattr(
         Application3DQueryService,
@@ -352,7 +352,7 @@ def test_wall_health_uses_db_group_counts_without_model_materialization(monkeypa
     )
     monkeypatch.setattr(Application3DQueryService, "_filter_definition", classmethod(lambda cls: _filter_definition()))
     monkeypatch.setattr(Application3DQueryService, "_visible_applications", classmethod(lambda cls, request: applications))
-    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, apps: scope))
+    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, scoped_apps: scope))
 
     class _GroupedValues:
         def annotate(self, **kwargs):
@@ -413,7 +413,7 @@ def test_wall_and_detail_only_no_data_critical_is_alarming(monkeypatch):
     )
     monkeypatch.setattr(Application3DQueryService, "_filter_definition", classmethod(lambda cls: _filter_definition()))
     monkeypatch.setattr(Application3DQueryService, "_visible_applications", classmethod(lambda cls, request: applications))
-    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, apps: scope))
+    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, scoped_apps: scope))
     monkeypatch.setattr(Application3DQueryService, "_visible_application", classmethod(lambda cls, request, application_id: applications[0]))
     monkeypatch.setattr("apps.operation_analysis.services.application3d.query_service.ModelManage.search_model_attr", lambda model_id: [])
     monkeypatch.setattr(
@@ -465,21 +465,21 @@ def test_wall_alert_aggregation_query_count_does_not_scale_with_applications(mon
             return _GroupedValues()
 
     def run_wall(app_count: int) -> dict:
-        apps = [_application(f"{index:08x}-aaaa-4aaa-8aaa-aaaaaaaaaaaa", f"app-{index}") for index in range(app_count)]
+        scoped_apps = [_application(f"{index:08x}-aaaa-4aaa-8aaa-aaaaaaaaaaaa", f"app-{index}") for index in range(app_count)]
         # All complete apps share one host/monitor; one incomplete app at the end when count>1.
-        hosts_by_app = {app["inst_uuid"]: [{"inst_uuid": f"host-{app['inst_uuid']}", "monitor_id": shared_monitor}] for app in apps}
+        hosts_by_app = {app["inst_uuid"]: [{"inst_uuid": f"host-{app['inst_uuid']}", "monitor_id": shared_monitor}] for app in scoped_apps}
         # Duplicate relation on first app must not double-count.
-        hosts_by_app[apps[0]["inst_uuid"]] = [
+        hosts_by_app[scoped_apps[0]["inst_uuid"]] = [
             {"inst_uuid": "host-dup-a", "monitor_id": shared_monitor},
             {"inst_uuid": "host-dup-b", "monitor_id": shared_monitor},
             {"inst_uuid": "host-critical", "monitor_id": "monitor-critical"},
         ]
         incomplete_id = None
-        complete_ids = [app["inst_uuid"] for app in apps]
+        complete_ids = [app["inst_uuid"] for app in scoped_apps]
         if app_count >= 2:
-            incomplete_id = apps[-1]["inst_uuid"]
+            incomplete_id = scoped_apps[-1]["inst_uuid"]
             hosts_by_app[incomplete_id] = [{"inst_uuid": "host-incomplete", "monitor_id": ""}]
-            complete_ids = [app["inst_uuid"] for app in apps[:-1]]
+            complete_ids = [app["inst_uuid"] for app in scoped_apps[:-1]]
 
         tracking = _AlertQuery()
         monkeypatch.setattr(
@@ -487,7 +487,7 @@ def test_wall_alert_aggregation_query_count_does_not_scale_with_applications(mon
             SimpleNamespace(filter=lambda **kwargs: tracking, none=lambda: tracking),
         )
         monkeypatch.setattr(Application3DQueryService, "_filter_definition", classmethod(lambda cls: _filter_definition()))
-        monkeypatch.setattr(Application3DQueryService, "_visible_applications", classmethod(lambda cls, request: apps))
+        monkeypatch.setattr(Application3DQueryService, "_visible_applications", classmethod(lambda cls, request: scoped_apps))
         monkeypatch.setattr(
             Application3DQueryService,
             "_build_scope",
@@ -502,7 +502,7 @@ def test_wall_alert_aggregation_query_count_does_not_scale_with_applications(mon
         )
         result = Application3DQueryService.wall(_request())
         query_counts.append(tracking.filter_calls)
-        return {"result": result, "incomplete_id": incomplete_id, "complete_ids": complete_ids, "apps": apps}
+        return {"result": result, "incomplete_id": incomplete_id, "complete_ids": complete_ids, "apps": scoped_apps}
 
     one = run_wall(1)
     twenty = run_wall(20)
@@ -555,7 +555,7 @@ def test_wall_and_detail_health_counts_are_consistent(monkeypatch):
     )
     monkeypatch.setattr(Application3DQueryService, "_filter_definition", classmethod(lambda cls: _filter_definition()))
     monkeypatch.setattr(Application3DQueryService, "_visible_applications", classmethod(lambda cls, request: applications))
-    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, apps: scope))
+    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, scoped_apps: scope))
     monkeypatch.setattr(Application3DQueryService, "_visible_application", classmethod(lambda cls, request, application_id: applications[0]))
     monkeypatch.setattr("apps.operation_analysis.services.application3d.query_service.ModelManage.search_model_attr", lambda model_id: [])
     monkeypatch.setattr(
@@ -614,8 +614,8 @@ def test_alarm_detail_no_data_keeps_severity(monkeypatch):
         Application3DQueryService,
         "_build_scope",
         classmethod(
-            lambda cls, request, apps: _scope(
-                apps,
+            lambda cls, request, scoped_apps: _scope(
+                scoped_apps,
                 policies={1: policy},
                 hosts_by_app={APP_A: [{"inst_uuid": "host-1", "inst_name": "host-1", "monitor_id": "monitor-1"}]},
             )
@@ -694,8 +694,8 @@ def test_alarm_detail_includes_dimensions_and_occurred_at(monkeypatch):
         Application3DQueryService,
         "_build_scope",
         classmethod(
-            lambda cls, request, apps: _scope(
-                apps,
+            lambda cls, request, scoped_apps: _scope(
+                scoped_apps,
                 policies={1: policy},
                 hosts_by_app={APP_A: [{"inst_uuid": "host-1", "inst_name": "host-1", "monitor_id": "monitor-1"}]},
             )
@@ -748,8 +748,8 @@ def test_metric_series_uses_metric_display_name_positive_path(monkeypatch):
         classmethod(lambda cls, request, application_id, alarm_id: (alert, policy)),
     )
     monkeypatch.setattr(
-        "apps.operation_analysis.services.application3d.query_service.MonitorAlertMetricSnapshot.objects.filter",
-        lambda **kwargs: SimpleNamespace(first=lambda: SimpleNamespace(snapshots=[{"raw_data": {"values": []}}])),
+        "apps.operation_analysis.services.application3d.query_service.load_alert_snapshots",
+        lambda alert_id, policy_id=None: SimpleNamespace(status="ok", snapshots=[{"raw_data": {"values": []}}]),
     )
     monkeypatch.setattr(
         "apps.operation_analysis.services.application3d.query_service.convert_snapshots_copy",
@@ -808,11 +808,10 @@ def test_metric_series_name_null_without_policy_name_fallback(monkeypatch):
         classmethod(lambda cls, request, application_id, alarm_id: (alert, policy)),
     )
     monkeypatch.setattr(
-        "apps.operation_analysis.services.application3d.query_service.MonitorAlertMetricSnapshot.objects.filter",
-        lambda **kwargs: SimpleNamespace(
-            first=lambda: SimpleNamespace(
-                snapshots=[{"raw_data": {"values": [[1724601600, 80.0], [1724601900, 91.0]]}}],
-            )
+        "apps.operation_analysis.services.application3d.query_service.load_alert_snapshots",
+        lambda alert_id, policy_id=None: SimpleNamespace(
+            status="ok",
+            snapshots=[{"raw_data": {"values": [[1724601600, 80.0], [1724601900, 91.0]]}}],
         ),
     )
     monkeypatch.setattr(
@@ -878,8 +877,8 @@ def test_alarm_detail_notification_execution_states(monkeypatch):
             Application3DQueryService,
             "_build_scope",
             classmethod(
-                lambda cls, request, apps: _scope(
-                    apps,
+                lambda cls, request, scoped_apps: _scope(
+                    scoped_apps,
                     policies={1: policy},
                     hosts_by_app={APP_A: [{"inst_uuid": "host-1", "inst_name": "host-1", "monitor_id": "monitor-1"}]},
                 )
@@ -915,7 +914,7 @@ def test_alarm_detail_cross_application_idor_fails_closed(monkeypatch):
     monkeypatch.setattr(
         Application3DQueryService,
         "_build_scope",
-        classmethod(lambda cls, request, apps: _scope(apps, policies={1: SimpleNamespace(id=1)})),
+        classmethod(lambda cls, request, scoped_apps: _scope(scoped_apps, policies={1: SimpleNamespace(id=1)})),
     )
     monkeypatch.setattr(
         Application3DQueryService,
@@ -1092,7 +1091,7 @@ def test_application_detail_uses_cmdb_visible_fields_and_keeps_allowlist(monkeyp
     ]
     seen_models = []
     monkeypatch.setattr(Application3DQueryService, "_visible_application", classmethod(lambda cls, request, application_id: system))
-    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, apps: _scope(apps)))
+    monkeypatch.setattr(Application3DQueryService, "_build_scope", classmethod(lambda cls, request, scoped_apps: _scope(scoped_apps)))
 
     def search_model_attr(model_id):
         seen_models.append(model_id)
@@ -1122,7 +1121,12 @@ def test_application_detail_cursor_returns_second_page_without_duplicates(monkey
     monkeypatch.setattr(
         Application3DQueryService,
         "_build_scope",
-        classmethod(lambda cls, request, apps: _scope(apps, policies={1: SimpleNamespace(id=1, alert_name="p", name="p", notice=False)})),
+        classmethod(
+            lambda cls, request, scoped_apps: _scope(
+                scoped_apps,
+                policies={1: SimpleNamespace(id=1, alert_name="p", name="p", notice=False)},
+            )
+        ),
     )
     monkeypatch.setattr(
         Application3DQueryService,
@@ -1177,7 +1181,7 @@ def test_application_detail_rejects_tampered_and_stale_cursors(monkeypatch):
     monkeypatch.setattr(
         Application3DQueryService,
         "_build_scope",
-        classmethod(lambda cls, request, apps: _scope(apps, policies={1: SimpleNamespace(id=1)})),
+        classmethod(lambda cls, request, scoped_apps: _scope(scoped_apps, policies={1: SimpleNamespace(id=1)})),
     )
     monkeypatch.setattr(
         Application3DQueryService,
@@ -2269,9 +2273,7 @@ def _assert_readable_architecture_nodes(result, child_apps, hosts_by_app):
     assert [node["id"] for node in result["nodes"] if node["kind"] == "host"] == [
         host_id for app in child_apps for host_id in hosts_by_app[app["inst_uuid"]]
     ]
-    run_edges = {
-        (edge["sourceId"], edge["targetId"]) for edge in result["edges"] if edge["relation"] == "application_run_host"
-    }
+    run_edges = {(edge["sourceId"], edge["targetId"]) for edge in result["edges"] if edge["relation"] == "application_run_host"}
     assert run_edges == {(app["inst_uuid"], host_id) for app in child_apps for host_id in hosts_by_app[app["inst_uuid"]]}
     for node in result["nodes"]:
         assert node["health"]["state"] == "normal"

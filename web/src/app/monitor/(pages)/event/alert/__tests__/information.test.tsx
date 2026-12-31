@@ -11,8 +11,13 @@ vi.mock('@/hooks/useLocalizedTime', () => ({
   useLocalizedTime: () => ({ convertToLocalizedTime: (value: string) => value })
 }));
 
+const lineChartProps: Array<Record<string, unknown>> = [];
+
 vi.mock('@/app/monitor/components/charts/lineChart', () => ({
-  default: () => <div data-testid="line-chart" />
+  default: (props: Record<string, unknown>) => {
+    lineChartProps.push(props);
+    return <div data-testid="line-chart" />;
+  }
 }));
 
 vi.mock('@/app/monitor/hooks/useUnitTransform', () => ({
@@ -75,6 +80,7 @@ vi.mock('@/utils/i18n', () => ({
 }));
 
 beforeEach(() => {
+  lineChartProps.length = 0;
   window.matchMedia = vi.fn().mockReturnValue({
     matches: false,
     addListener: vi.fn(),
@@ -615,4 +621,166 @@ describe('告警详情信息', () => {
     expect(screen.getByText('HTTP响应状态码')).toBeTruthy();
     expect(screen.queryByText(/HTTP响应状态码（/)).toBeNull();
   });
+
+  it('单指标图和多条件图都带上操作标记，关闭晚于末点时扩展右边界', () => {
+    const formData = {
+      id: 'alert-markers',
+      status: 'closed',
+      alert_type: 'alert',
+      metric: { display_name: 'CPU' },
+      policy: { notice: false, query_condition: { type: 'metric' }, threshold: [] },
+      permission: ['Detail']
+    } as unknown as TableDataItem;
+    const markers = [
+      { time: 200, label: '认领' },
+      { time: 400, label: '关闭' }
+    ];
+
+    const { rerender } = render(
+      <Information
+        formData={formData}
+        chartData={[{ time: 100, value1: 1 }, { time: 320, value1: 2 }]}
+        chartXAxisDomain={[100, 320]}
+        operationMarkers={markers}
+        objects={[]}
+        userList={[]}
+        onClose={vi.fn()}
+        trapData={{}}
+      />
+    );
+
+    expect(lineChartProps.at(-1)?.operationMarkers).toEqual(markers);
+    expect(lineChartProps.at(-1)?.xAxisDomain).toEqual([100, 400]);
+
+    rerender(
+      <Information
+        formData={{
+          ...formData,
+          policy: { notice: false, query_condition: { type: 'multi' } }
+        }}
+        chartData={[]}
+        chartXAxisDomain={[100, 320]}
+        operationMarkers={markers}
+        conditionCharts={[
+          {
+            ref: 'a',
+            label: 'CPU',
+            unit: '',
+            threshold: [],
+            data: [{ time: 100, value1: 1 }, { time: 320, value1: 2 }]
+          }
+        ]}
+        objects={[]}
+        userList={[]}
+        onClose={vi.fn()}
+        trapData={{}}
+      />
+    );
+
+    expect(lineChartProps.at(-1)?.operationMarkers).toEqual(markers);
+    expect(lineChartProps.at(-1)?.xAxisDomain).toEqual([100, 400]);
+  });
+
+  it('没有操作事件时不传标记，也不改原来的横轴', () => {
+    const formData = {
+      id: 'alert-plain',
+      status: 'new',
+      alert_type: 'alert',
+      metric: { display_name: 'CPU' },
+      policy: { notice: false, query_condition: { type: 'metric' }, threshold: [] },
+      permission: ['Detail']
+    } as unknown as TableDataItem;
+
+    render(
+      <Information
+        formData={formData}
+        chartData={[{ time: 100, value1: 1 }]}
+        objects={[]}
+        userList={[]}
+        onClose={vi.fn()}
+        trapData={{}}
+      />
+    );
+
+    expect(lineChartProps.at(-1)?.operationMarkers).toBeUndefined();
+    expect(lineChartProps.at(-1)?.xAxisDomain).toBeUndefined();
+  });
+
+  it('阈值告警的单指标图和多条件图都传入断档门槛，无数据告警不传', () => {
+    const formData = {
+      id: 'alert-gap',
+      status: 'new',
+      alert_type: 'alert',
+      start_event_time: '2026-01-01T00:00:00Z',
+      metric: { display_name: 'CPU' },
+      policy: { notice: false, query_condition: { type: 'metric' }, threshold: [] },
+      permission: ['Detail']
+    } as unknown as TableDataItem;
+
+    const { rerender } = render(
+      <Information
+        formData={formData}
+        chartData={[{ time: 100, value1: 1 }, { time: 160, value1: 2 }]}
+        objects={[]}
+        userList={[]}
+        onClose={vi.fn()}
+        trapData={{}}
+      />
+    );
+
+    const firstThreshold = lineChartProps.at(-1)?.gapBreakThreshold;
+    expect(typeof firstThreshold).toBe('function');
+
+    rerender(
+      <Information
+        formData={formData}
+        chartData={[{ time: 100, value1: 1 }, { time: 160, value1: 2 }]}
+        objects={[]}
+        userList={[]}
+        onClose={vi.fn()}
+        trapData={{}}
+      />
+    );
+    expect(lineChartProps.at(-1)?.gapBreakThreshold).toBe(firstThreshold);
+
+    rerender(
+      <Information
+        formData={{
+          ...formData,
+          policy: { notice: false, query_condition: { type: 'multi' } }
+        }}
+        chartData={[]}
+        conditionCharts={[
+          {
+            ref: 'a',
+            label: 'CPU',
+            unit: '',
+            threshold: [],
+            data: [{ time: 100, value1: 1 }, { time: 160, value1: 2 }]
+          }
+        ]}
+        objects={[]}
+        userList={[]}
+        onClose={vi.fn()}
+        trapData={{}}
+      />
+    );
+    expect(typeof lineChartProps.at(-1)?.gapBreakThreshold).toBe('function');
+
+    rerender(
+      <Information
+        formData={{
+          ...formData,
+          alert_type: 'no_data'
+        }}
+        chartData={[{ time: 100, value1: 1 }]}
+        objects={[]}
+        userList={[]}
+        onClose={vi.fn()}
+        trapData={{}}
+      />
+    );
+    expect(lineChartProps.at(-1)?.gapBreakThreshold).toBeUndefined();
+  });
 });
+

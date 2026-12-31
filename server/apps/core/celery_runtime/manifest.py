@@ -105,6 +105,7 @@ TASK_ROUTES = {
     "apps.mlops.tasks.runtime_cleanup.dispatch_pending_timeseries_runtime_cleanup": "background",
     "apps.mlops.tasks.timeseries.publish_dataset_release_async": "background",
     "apps.module_link.tasks.recycle_expired_cmdb_monitor_tasks": "background",
+    "apps.monitor.tasks.alert_snapshot_archive.archive_ended_alert_snapshots": "background",
     "apps.monitor.tasks.collect_detect.purge_collect_detect_terminal_tasks": "background",
     "apps.monitor.tasks.collect_detect.run_collect_detect_task": "background",
     "apps.monitor.tasks.grouping_rule.discover_child_instances": "background",

@@ -134,6 +134,8 @@ policy_id + scheduled_at + alert_type + metric_instance_id
 
 ### 5.5 快照存储内部归一化
 
+> 本节已由 `monitor-alert-snapshot-storage` 取代：活跃期点写入 PostgreSQL，告警结束后再归档到 MinIO，不再按扫描整份重写 MinIO 对象。
+
 现有 `MonitorAlertMetricSnapshot.snapshots` 是持续增长的 JSON 数组；每次 append 都要读取、复制和写回整行，是单个长期活动 Alert 的独立内存风险。
 
 新增 `MonitorAlertMetricSnapshotEntry` 明细表，每条现有逻辑快照存一行，Alert、类型、时间和 Event 建索引。写入改为批量 insert，读取层按现有顺序组装原有 `snapshots` 字段，因此页面和接口结构不变。
@@ -319,6 +321,8 @@ Alert 更新必须按固定批次执行，事务提交回调只捕获当前批�
 完成条件：并发、重投和崩溃不产生业务外重复 Event，最终业务结果不变。
 
 ### Slice C：快照内部归一化
+
+> 本节已由 `monitor-alert-snapshot-storage` 取代：活跃期点写入 PostgreSQL，告警结束后再归档到 MinIO。
 
 - 新增 SnapshotEntry；
 - 兼容读取、懒迁移和流式详情响应；
