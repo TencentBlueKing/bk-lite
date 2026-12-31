@@ -1,19 +1,80 @@
-# JobMgmt 模块架构与代码结构分析
+# 作业管理与执行结果
 
-## 当前代码入口
+代码基线 `0d906e18`。一次执行对应一条 [`JobExecution`](../../../server/apps/job_mgmt/models/execution.py#L12)。排查作业时先用执行 ID 查目标快照、状态和逐目标结果。Celery 任务 ID 用于追踪派发，拿到它时远端可能还没开始执行。
 
-本页覆盖脚本、Playbook 与作业执行。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+```mermaid
+flowchart TD
+    A["控制台快速执行"] --> C["校验组织、资源与执行参数"]
+    B["网关提交脚本"] --> C
+    C --> J["创建 JobExecution"]
+    S["定时任务锁内检查"] --> J
+    J --> Q["投递到 job 队列"]
+    Q --> W["工作进程锁定待执行记录"]
+    W --> L["节点本地执行或经代理 SSH"]
+    W --> R["提交 Ansible 任务"]
+    L --> F["汇总逐目标结果"]
+    R --> K["校验异步回调"]
+    K --> F
+    F --> D["写入终态与结果"]
+```
 
-- [server/apps/job_mgmt/urls.py](../../../server/apps/job_mgmt/urls.py)。
-- [server/apps/job_mgmt/models](../../../server/apps/job_mgmt/models)。
-- [server/apps/job_mgmt/tasks.py](../../../server/apps/job_mgmt/tasks.py)。
-- [server/apps/job_mgmt/nats_api.py](../../../server/apps/job_mgmt/nats_api.py)。
+图中以脚本为例。各入口校验的对象和派发步骤有差异，取消、超时与回调的先后关系见下文。
+
+## 选择执行目标
+
+[目标列表](../../../server/apps/job_mgmt/views/target.py#L185)把两种来源显示成相近的字段。提交时还要保留来源，执行器据此解释目标 ID。
+
+| 来源 | 选择与授权 | 脚本执行路径 |
+|---|---|---|
+| 节点管理 | `query_nodes` 调用 [`NodeMgmt.node_list`](../../../server/apps/rpc/node_mgmt.py#L43)。普通用户的查询带用户名、域、当前组织及是否包含下级。列表中的 `id` 对应执行快照中的 `node_id`，查询不会在作业库创建目标。 | [节点分支](../../../server/apps/job_mgmt/services/script_execution_runner.py#L311)用 `node_id` 选择 [Executor](../../../server/apps/rpc/executor.py#L88)，在目标节点执行。旧来源 `sync` 也走这条路径。 |
+| 手动维护 | `target_id` 指向作业模块的 [Target](../../../server/apps/job_mgmt/models/target.py)。控制台提交时校验目标操作权。若绑定系统凭据，派发时[重新取用凭据](../../../server/apps/job_mgmt/services/target_vault.py#L65)，核对组织、凭据状态和操作系统类型。 | [驱动选择](../../../server/apps/job_mgmt/services/execution_base_service.py#L270)按首个目标判断是否使用 Ansible。含系统凭据时拒绝混用驱动。其余支持 SSH 的目标经代理节点执行。 |
+
+从 [CMDB](cmdb.md) 查询到的实例标识不能直接充当 `node_id` 或 `target_id`。[节点管理](node-mgmt.md)负责节点注册和在线状态。[补丁管理](patch-mgmt.md)另有自己的主机与执行记录。
+
+## 谁创建作业，何时返回
+
+- 控制台向 [`POST /api/v1/job_mgmt/api/execution/quick_execute/`](../../../server/apps/job_mgmt/urls.py) 提交脚本或 Playbook。[视图](../../../server/apps/job_mgmt/views/execution.py#L202)检查 `quick_exec-Add`、当前组织和显式指定的组织。引用库脚本、Playbook 或手动目标时还检查其操作权。[执行服务](../../../server/apps/job_mgmt/services/execution_service.py#L320)解析模板与参数，检查脚本高危规则，保存执行快照。
+- [派发函数](../../../server/apps/job_mgmt/services/celery_dispatch.py#L19)先设置待领取截止时间，再把执行 ID 传给 `delay`。派发成功后回填 `celery_task_id`，快速执行接口返回 201。投递抛出异常时记录改为 `FAILED`，接口返回 503。
+- [`POST /openapi/v1/job-mgmt/script-execute`](../../../server/apps/job_mgmt/openapi_api.py#L178) 使用[网关身份](system-mgmt.md#对外入口的身份边界)，[组织列表首项](../../../server/apps/job_mgmt/openapi_api.py#L68)必须有效，决定作业归属与脚本库权限。目标按传入列表中的所有有效组织校验。系统令牌包含已授权的下级组织时，可以[执行子组织目标，作业仍归指定的父组织](../../../server/apps/job_mgmt/tests/test_openapi_job_queries.py#L329)。提供幂等键时，按组织和调用者构造提交键。[`_submit_api_execution`](../../../server/apps/job_mgmt/nats_api.py#L323) 遇到唯一键冲突会核对已有记录，满足回放条件时返回原作业标识。普通控制台快速执行没有传入这个键。
+- [定时任务服务](../../../server/apps/job_mgmt/services/scheduled_task_service.py#L38)维护 Beat 的 `PeriodicTask`。[触发任务](../../../server/apps/job_mgmt/tasks.py#L211)锁定调度记录。开启 `JOB_SCHEDULED_TASK_TEAM_BOUNDARY_ENFORCED` 或使用凭据仓库目标时，在锁内复核资源范围。上次定时执行仍为 `PENDING` 或 `RUNNING` 时，`skip` 跳过本次，`queue` 延后重试。[实际派发](../../../server/apps/job_mgmt/tasks.py#L459)先保存 Celery 任务 ID，再按该 ID 发送。
+
+[工作流](../../../server/apps/workflow/services/job_platform.py#L16)用本地客户端提交作业，再按任务 ID [轮询状态并读取详情](../../../server/apps/workflow/services/job_platform.py#L177)。[告警动作](../../../server/apps/alerts/action/handlers/job.py#L66)调用 `job_script_execute`，保存 `job_task_id`，通过 [NATS 回调](../../../server/apps/alerts/nats/job_result.py#L18)接收结果。该 [RPC 入口](../../../server/apps/job_mgmt/nats_api.py#L232)不接收调用方自报的执行身份，使用凭据仓库的目标须有[可信调用者和唯一执行组织](../../../server/apps/job_mgmt/nats_api.py#L464)。
+
+## 工作进程如何执行
+
+[三类任务](../../../server/apps/job_mgmt/tasks.py#L45)均显式投递到 [`job` 队列](celery-runtime.md#队列与消费者)。[`prepare_execution`](../../../server/apps/job_mgmt/services/execution_base_service.py#L98) 在事务内锁行，只领取 `PENDING`。目标为空时直接记为成功，有目标时进入 `RUNNING` 并写入截止时间。重复投递遇到已领取的记录会返回。
+
+1. [脚本](../../../server/apps/job_mgmt/services/script_execution_runner.py#L50)再次检查高危命令，渲染参数，选择驱动。节点和 SSH 路径按批提交，默认每批最多 10 个目标。每批开始前重设执行截止时间，取消后停止后续批次。Ansible 路径提交后等待异步回调。
+2. [Playbook](../../../server/apps/job_mgmt/services/playbook_execution.py#L21) 只支持目标管理中的 Ansible 主机。Playbook 不存在或驱动不支持时，执行记录转为失败。[中转执行包](../../../server/apps/job_mgmt/services/playbook_execution.py#L112)前先登记清理任务，再从 MinIO 取包、检查大小和内容限制并上传至 NATS 对象存储。
+3. [文件分发](../../../server/apps/job_mgmt/services/file_distribution_runner.py#L29)先检查目标路径。需要从源主机取文件时先安排拉取，取得文件后再写入目标。Windows Ansible 目标由[独立调度服务](../../../server/apps/job_mgmt/services/windows_ansible_file_distribution.py)推进，其他目标在分发任务中处理。
+
+脚本与 Playbook 共用 [Ansible 云区域选择](../../../server/apps/job_mgmt/services/execution_base_service.py#L341)。跨区域且含系统凭据时拒绝执行。其他跨区域请求只提交加载后首个目标所在区域的主机，不能根据目标快照推断全部主机都收到任务。
+
+## 取消、超时与回调
+
+| 事件 | 状态与结果 |
+|---|---|
+| 正常返回 | [本地汇总](../../../server/apps/job_mgmt/services/execution_base_service.py#L217)持锁写回逐目标结果。有失败或超时目标、文件拉取错误时整体失败。已请求取消时保留已完成结果，状态记为 `CANCELLED`。 |
+| 用户取消 | [取消服务](../../../server/apps/job_mgmt/services/execution_cancellation_service.py#L41)在行锁内重验团队权限。未领取时直接取消，执行中先进入 `CANCELLING`，提交事务后尝试撤销队列任务。不能据此断言远端进程已停止。 |
+| 到期仍无结果 | [默认设置](../../../server/apps/job_mgmt/config.py#L45)给领取预留 300 秒，执行时限之外给回调预留 60 秒。[超时处理](../../../server/apps/job_mgmt/services/execution_timeout_service.py#L58)把到期未领取的作业记为 `FAILED`，已领取的记为 `TIMEOUT`。取消另有默认 60 秒窗口，到期后[补齐未知结果](../../../server/apps/job_mgmt/tasks.py#L68)并记为 `CANCELLED`。 |
+| Ansible 回调 | [回调处理](../../../server/apps/job_mgmt/services/ansible_callback_service.py#L193)锁行并验证本次执行身份。通常忽略已终结作业的重复回调。取消超时补入占位结果后，[完成通知默认再延后 60 秒](../../../server/apps/job_mgmt/tasks.py#L119)。若[受影响的投递记录](../../../server/apps/job_mgmt/services/completion_outbox_service.py#L237)均待发送且从未尝试，允许补入真实结果，仍保留取消状态。 |
+
+Ansible 回调、超时等路径在事务中写入[完成通知和清理任务](../../../server/apps/job_mgmt/services/completion_outbox_service.py#L173)，事务提交后安排投递。Beat [每分钟](../../../server/apps/job_mgmt/config.py#L81)触发[补偿扫描](../../../server/apps/job_mgmt/tasks.py#L136)，重新调度待投递记录并处理到期作业。普通执行器汇总时另有[直接回调路径](../../../server/apps/job_mgmt/services/execution_base_service.py#L44)，回调派发失败不回滚已保存的终态。
+
+[执行输出接口](../../../server/apps/job_mgmt/views/execution.py#L313)先检查可见范围。未结束时从 [JetStream](rpc.md#jetstream-的两条路径) 转发可见目标的日志，结束后读数据库结果快照。日志流断开本身不改变作业状态。
+
+## 可核验用例
+
+- [节点选择](../../../server/apps/job_mgmt/tests/test_target_views.py#L341)、[控制台执行与取消](../../../server/apps/job_mgmt/tests/test_execution_views.py)、[网关双租户](../../../server/apps/job_mgmt/tests/test_openapi_job_execute.py)和[凭据轮换](../../../server/apps/job_mgmt/tests/test_vault_runner_service.py)分别验证入口约束和执行身份。授权设计见[作业与采集安全约定](../../design/product-decisions/job-and-collector-safety.md#执行时重新取得授权)。
+- [手动派发](../../../server/apps/job_mgmt/tests/test_celery_dispatch_service.py)、[定时派发](../../../server/apps/job_mgmt/tests/test_scheduled_dispatch_service.py)和[节点回执](../../../server/apps/job_mgmt/tests/test_node_execution_receipt_service.py)检查派发异常和远端结果的判定。
+- [取消语义](../../../server/apps/job_mgmt/tests/test_cancel_honest_semantics_service.py)、[超时补偿](../../../server/apps/job_mgmt/tests/test_execution_timeout_convergence.py)、[回调幂等](../../../server/apps/job_mgmt/tests/test_ansible_callback_idempotency_service.py)和[投递记录](../../../server/apps/job_mgmt/tests/test_completion_outbox_service.py)覆盖迟到与重复结果。
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+以下保留原分析日期、代码行号和图件。图中现状对应当时的代码，演进建议与待验收事项仍需单独核对。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/job_mgmt/`，以及直接相连的 HTTP/OpenAPI/NATS、Celery/Beat、数据库、JetStream、MinIO、NodeMgmt、Ansible 和远端目标边界。
@@ -398,3 +459,5 @@ JobMgmt 的架构优化不是“文件更小”，而是下列问题可以由代
 - 当前团队、区域和执行器分别使用了多少预算，为什么发生排队或拒绝？
 
 当这些答案不再依赖 worker 日志、消息体自报 team、第一目标推断和一个不断膨胀的 JSON 行时，该模块才真正具备可维护、可扩展、可恢复的作业平台边界。
+
+</details>

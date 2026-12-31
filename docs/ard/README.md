@@ -10,15 +10,15 @@ ARD 按代码组织模块入口、数据流和依赖证据。当前代码、配�
 |---|---|
 | [alerts](modules/alerts.md) | 事件、告警、事故与通知处置 |
 | [apm](modules/apm.md) | 遥测服务、策略与事件 |
-| [cmdb](modules/cmdb.md) | 资产模型、实例关系与采集 |
-| [job-mgmt](modules/job-mgmt.md) | 脚本、Playbook 与作业执行 |
+| [cmdb](modules/cmdb.md) | 资产模型、实例关系、采集轮次、图写入与事件补偿 |
+| [job-mgmt](modules/job-mgmt.md) | 目标与凭据、脚本、Playbook、文件分发、取消与回调 |
 | [log](modules/log.md) | 日志采集、查询与策略 |
 | [mlops](modules/mlops.md) | 数据集、训练与模型服务 |
 | [monitor](modules/monitor.md) | 监控对象、指标与告警策略 |
-| [node-mgmt](modules/node-mgmt.md) | 节点、控制器与采集器配置 |
+| [node-mgmt](modules/node-mgmt.md) | 控制器安装、节点身份与心跳、配置下发、节点退出与恢复 |
 | [operation-analysis](modules/operation-analysis.md) | 数据源、画布与报表 |
 | [opspilot](modules/opspilot.md) | 模型接入、智能体、知识库与记忆 |
-| [patch-mgmt](modules/patch-mgmt.md) | 补丁、基线与治理执行 |
+| [patch-mgmt](modules/patch-mgmt.md) | 主机与基线、合规评估、风险选择、安装与重启验证 |
 | [platform-core](modules/platform-core.md) | 应用装配、请求入口、控制台偏好、启动与就绪 |
 | [system-mgmt](modules/system-mgmt.md) | 登录、会话、角色、组织数据范围和网关身份 |
 | [rpc](modules/rpc.md) | 进程内调用、NATS 请求与响应、监听器和 JetStream |

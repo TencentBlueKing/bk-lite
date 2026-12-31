@@ -1,19 +1,90 @@
-# CMDB 模块架构与代码结构分析
+# CMDB 资产模型、实例关系与采集
 
-## 当前代码入口
+代码基线 `0d906e18`。CMDB 在图数据库中维护资产模型、实例和关系。Django 模型保存采集任务、写入状态和变更记录。[节点管理](node-mgmt.md)维护节点和采集配置，[作业管理](job-mgmt.md)按目标来源选择执行对象。
 
-本页覆盖资产模型、实例关系与采集。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+## 一次手工新建主机如何完成
 
-- [server/apps/cmdb/urls.py](../../../server/apps/cmdb/urls.py)。
-- [server/apps/cmdb/models](../../../server/apps/cmdb/models)。
-- [server/apps/cmdb/tasks](../../../server/apps/cmdb/tasks)。
-- [server/apps/cmdb/nats](../../../server/apps/cmdb/nats)。
+[Web 新建实例](../../../web/src/app/cmdb/api/instance.ts#L113)提交 `model_id=host` 和 `instance_info`。[应用路由](../../../server/apps/cmdb/urls.py#L46)将 `POST /api/v1/cmdb/api/instance/` 交给 [`InstanceViewSet.create`](../../../server/apps/cmdb/views/instance.py#L783)。下图展示首次成功写入。
+
+```mermaid
+flowchart TD
+    A["新建主机"] --> B["检查新增权限、模型可见性和可分配组织"]
+    B --> C["登记操作并领取图写入权"]
+    C --> D["生成实例 UUID，校验属性、组织和唯一规则"]
+    D --> E["在图中创建主机实例"]
+    E --> F["在关系库中保存结果快照和待处理事件"]
+    F --> G["返回实例和操作 ID"]
+    F --> H["提交后尝试向 Celery 投递事件"]
+    H --> I["记录变更"]
+    H --> J["调度自动关联重算"]
+```
+
+1. [视图](../../../server/apps/cmdb/views/instance.py#L789)移除用户提交的系统关联字段。[操作表](../../../server/apps/cmdb/models/operation.py#L25)以用户名和 `Idempotency-Key` 作为唯一键。未传该请求头时，视图每次生成新键。
+2. [`OperationService`](../../../server/apps/cmdb/services/operation_service.py#L44)校验动作、目标与请求内容的摘要。[同键重试](../../../server/apps/cmdb/services/operation_service.py#L133)可取回已提交的结果。请求内容不同、仍在执行或已标记失败时，视图返回 409。
+3. [`InstanceManage.instance_create`](../../../server/apps/cmdb/services/instance.py#L1071)把操作 ID 写入实例的 `_cmdb_operation_id`。它按模型属性校验输入，持有唯一规则对应的锁时查询冲突并创建实例。
+4. [关系库事务](../../../server/apps/cmdb/services/operation_service.py#L91)把操作置为 `graph_committed`，同时保存结果和两条事件。响应头 `X-CMDB-Operation-ID` 标识这次操作。[事件消费](../../../server/apps/cmdb/services/operation_service.py#L233)全部成功后，操作才变为 `completed`。自动关联事件成功表示已[调度重算](../../../server/apps/cmdb/services/operation_service.py#L274)。
+
+图和关系库没有跨库事务。[即时投递](../../../server/apps/cmdb/services/operation_outbox_dispatch.py#L7)失败时，事件仍在库中。[每五分钟](../../../server/apps/cmdb/config.py#L43)运行的[补偿任务](../../../server/apps/cmdb/tasks/celery_tasks.py#L1500)处理到期事件，并按操作 ID [查找超时写入的图记录](../../../server/apps/cmdb/services/operation_service.py#L350)。找不到时增加 `unresolved` 计数，保留原操作状态，不会再次创建实例。
+
+[单条编辑](../../../server/apps/cmdb/views/instance.py#L911)也走这条操作链。[手工建关联](../../../server/apps/cmdb/views/instance.py#L1004)直接调用关系服务。图边写入后，[变更记录失败](../../../server/apps/cmdb/services/instance.py#L2412)会记日志，保留已写入的边。
+
+## 模型、实例与关系的标识
+
+[`GraphClient`](../../../server/apps/cmdb/graph/drivers/graph_client.py#L46)在 `FALKORDB_HOST` 非空时选择 FalkorDB，否则选择 Neo4j。
+
+| 对象 | 标识和约束 | 证据 |
+|---|---|---|
+| 模型 | `model_id` 标识模型。`model` 节点保存属性定义和唯一规则，分类通过边连接模型。 | [模型创建](../../../server/apps/cmdb/services/model.py#L484) |
+| 模型关系 | `model_asst_id` 由源模型 ID、关系类型和目标模型 ID 拼成。创建前分别检查两个模型的组织范围和操作权。 | [模型关系视图](../../../server/apps/cmdb/views/model.py#L313) · [模型边](../../../server/apps/cmdb/services/model.py#L1499) |
+| 实例 | 实例由 `model_id` 指明模型。服务端生成不可修改的 UUIDv4 `inst_uuid`。[实例详情](../../../server/apps/cmdb/views/instance.py#L407)拒绝数字 ID。 | [身份生成](../../../server/apps/cmdb/services/instance_identity.py#L19) · [ADR 0005](../../adr/0005-use-uuid-as-cmdb-instance-identity.md) |
+| 实例关系 | 源、目标各需操作权。服务按 `src_inst_uuid`、`dst_inst_uuid` 和 `model_asst_id` 查重，按模型关系的基数约束检查端点，再写入有向边。 | [端点权限](../../../server/apps/cmdb/views/instance.py#L445) · [基数检查](../../../server/apps/cmdb/services/instance.py#L2210) · [实例边](../../../server/apps/cmdb/services/instance.py#L2347) |
+| 采集任务 | `CollectModels.id` 对应指标标签 `instance_id=cmdb_<任务主键>`。`CollectModels.task_id` 标识一次执行，`execution_claim_token` 标识领取该次执行的工作进程。 | [任务字段](../../../server/apps/cmdb/models/collect_model.py#L125) · [指标标识](../../../server/apps/cmdb/node_configs/base.py#L103) · [执行认领](../../../server/apps/cmdb/tasks/celery_tasks.py#L313) |
+
+## 实例查询如何限定组织和数据范围
+
+1. [Web 实例列表](../../../web/src/app/module-link/cmdbQueries.ts#L16)调用 [`InstanceViewSet.search`](../../../server/apps/cmdb/views/instance.py#L338)。视图检查 `asset_info-View` 和[模型及所属分类可见性](../../../server/apps/cmdb/services/model_visibility.py#L13)。缺少模型 ID 返回 400，模型不可见返回 404。
+2. [权限工具](../../../server/apps/cmdb/utils/permission_util.py#L242)根据当前组织、`include_children` 和用户授权算出组织范围。模型管理使用[按分类读取的模型授权](../../../server/apps/cmdb/utils/permission_util.py#L385)。实例列表按模型读取实例规则。
+3. [普通列表查询](../../../server/apps/cmdb/services/instance.py#L1024)将模型、筛选条件和[各组织的可见范围](../../../server/apps/cmdb/services/instance.py#L712)传给图客户端。组织已有全部实例授权时不再按 UUID 缩小范围。受限组织内，点名 UUID、条件命中和本人创建[取并集](../../../server/apps/cmdb/graph/falkordb.py#L693)。[模型树计数](../../../server/apps/cmdb/views/instance.py#L2141)也带上各模型的授权和创建人。
+4. 视图给每条结果附上可用操作，[移除图内部字段](../../../server/apps/cmdb/views/instance.py#L61)，返回 `insts` 和 `count`。写入时另算[可分配组织](../../../server/apps/cmdb/views/instance.py#L132)。提交的组织列表中只要有一个超出范围，[服务就拒绝写入](../../../server/apps/cmdb/services/instance.py#L195)。
+
+## 周期采集如何更新主机
+
+以启用的普通主机任务为例。节点配置投递成功后，CMDB 还要等采集结果写入指标库。
+
+1. [新建任务](../../../server/apps/cmdb/views/collect.py#L412)要求 `auto_collection-Add`。受数据授权限制时，[目标采集对象](../../../server/apps/cmdb/services/collect_task_permission.py#L331)还需全部任务操作权。点名授权只适用于已有任务。[任务列表](../../../server/apps/cmdb/views/collect.py#L347)按组织和采集任务授权过滤。
+2. [`CollectModelService.create`](../../../server/apps/cmdb/services/collect_service.py#L797)先保存任务。事务提交后才将[子配置](../../../server/apps/cmdb/services/collect_service.py#L657)交给[节点管理](../../../server/apps/node_mgmt/nats/node.py#L1139)。投递抛错时任务仍在库中。本次已安排首次采集时由[恢复流程](../../../server/apps/cmdb/services/first_collection_orchestrator.py#L135)重试，否则返回重新保存提示。
+3. [Telegraf 子配置](../../../server/apps/cmdb/support-files/base.child.toml.j2#L1)周期请求 Stargazer 的 `/api/collect/collect_info`。[目标列表](../../../server/apps/cmdb/node_configs/base.py#L89)达到大小限制时，Stargazer [通过 NATS](../../../agents/stargazer/core/collection/task_hosts.py#L25)向 [CMDB](../../../server/apps/cmdb/nats/nats.py#L116)查询目标。Stargazer [返回 202](../../../agents/stargazer/api/collect.py#L61)只表示已接收或已有同一任务在执行。采集完成后，[执行器](../../../agents/stargazer/core/collection/executor.py#L379)按轮次结果决定是否[发布完成标记](../../../agents/stargazer/core/collection/round_complete.py#L147)。
+4. [每五分钟](../../../server/apps/cmdb/config.py#L28)，[`sync_collect_tasks_gate`](../../../server/apps/cmdb/tasks/celery_tasks.py#L919)从 VictoriaMetrics 查询已完成的采集轮次。[轮次判定](../../../server/apps/cmdb/collection/round_sync.py#L334)跳过正在执行的任务和已同步的同一轮。出现新轮次时[异步投递同步任务](../../../server/apps/cmdb/tasks/celery_tasks.py#L1111)。已有指标但没有完成标记和同步游标时，[兼容分支](../../../server/apps/cmdb/tasks/celery_tasks.py#L1125)允许新增和更新，禁止按缺失记录删除。
+5. [`sync_collect_task`](../../../server/apps/cmdb/tasks/celery_tasks.py#L654)按驱动选择 `JobCollect` 或 `ProtocolCollect`。驱动为 `job` 的主机任务经 [`JobCollect`](../../../server/apps/cmdb/collection/collect_tasks/job_collect.py#L16)选取[主机插件](../../../server/apps/cmdb/collection/plugins/community/host/host.py#L5)。插件[读取指标](../../../server/apps/cmdb/collection/collect_plugin/base.py#L137)，[`MetricsCannula`](../../../server/apps/cmdb/collection/metrics_cannula.py#L221)按模型比对图中资产，交给 [`Management`](../../../server/apps/cmdb/collection/common.py#L635)写入。[执行结果](../../../server/apps/cmdb/tasks/celery_tasks.py#L357)只允许当前执行的领取者提交。
+6. 启用[多任务调和](../../../server/apps/cmdb/collection/field_reconcile.py#L170)时，字段来源和优先级决定哪些值能更新，成员顺序和最近观测时间决定 `collect_task` 归属。[人工编辑](../../../server/apps/cmdb/collection/field_reconcile.py#L298)只标记值发生变化的业务字段，调和时[跳过这些字段](../../../server/apps/cmdb/collection/field_reconcile.py#L118)。
+
+一轮采集结束时仍可能有目标失败。[完成标记](../../../agents/stargazer/core/collection/round_complete.py#L164)带 `snapshot_contract_version=2` 才满足[完整快照判定](../../../server/apps/cmdb/collection/round_sync.py#L44)。已获得轮次时间时，成功和部分成功都会[推进同步游标](../../../server/apps/cmdb/tasks/celery_tasks.py#L863)，失败保留旧值。
+
+[按快照清理](../../../server/apps/cmdb/collection/common.py#L181)先检查[快照完整性](../../../server/apps/cmdb/collection/cleanup.py#L18)。只有归属本任务、未被预选为采集目标且满足清理策略的资产才进入删除列表。[每日过期巡检](../../../server/apps/cmdb/services/data_cleanup_service.py#L113)独立按最后采集时间判断，连续采集失败仍可能导致资产过期。产品约定见[资产授权、采集与清理](../../design/product-decisions/asset-ownership-and-collection.md)。
+
+[关闭任务](../../../server/apps/cmdb/services/collect_service.py#L722)会撤回普通主机采集配置。已经进入 VictoriaMetrics 的轮次仍可能入库。K8s 周期任务单独维护 Beat 计划，配置文件采集由 [Telegraf 调度](../../../server/apps/cmdb/tasks/celery_tasks.py#L556)。详见[采集任务启用开关](../../design/product-decisions/cmdb-collect-task-enabled.md)。
+
+## 节点同步和作业目标
+
+- 节点主动推送时，[NodeMgmt](../../../server/apps/node_mgmt/services/module_push.py#L36)在本进程调用 [`ingest_from_source`](../../../server/apps/cmdb/nats/nats.py#L1012)。新增或更新需要授权组织范围。主机有 `node_id` 时[优先按它匹配](../../../server/apps/cmdb/services/host_sync_identity.py#L164)，未命中再按 IP 和云区域匹配。已绑定其他节点时返回[关联冲突](../../../server/apps/cmdb/services/module_ingest.py#L351)，节点侧[跳过回填](../../../server/apps/node_mgmt/services/module_push.py#L451)。
+- [节点同步和区域采集](../../../server/apps/cmdb/services/node_mgmt_sync_reconciler.py#L196)由两项 Beat 配置分别控制。[普通轮次扫描](../../../server/apps/cmdb/tasks/celery_tasks.py#L940)排除节点管理的系统子任务。区域采集只要有子任务受理，[父任务](../../../server/apps/cmdb/services/node_mgmt_sync_service.py#L3636)便可进入 `submitted`，仍需[汇总各区域结果](../../../server/apps/cmdb/services/node_mgmt_sync_service.py#L3700)。
+- CMDB 主动拉取时，[`NodeMgmtSyncService`](../../../server/apps/cmdb/services/node_mgmt_sync_service.py#L926)带上[系统调用参数 `skip_permission=True`](../../../server/apps/cmdb/services/node_mgmt_sync_service.py#L162)，分页读取非容器节点，按云区域分组。[来源为空或所有区域无效](../../../server/apps/cmdb/services/node_mgmt_sync_service.py#L2483)时本轮标为 `blocked`。节点摘要不变时[跳过主机比对](../../../server/apps/cmdb/services/node_mgmt_sync_service.py#L2567)。
+- 两条路径回填的 [`Node.cmdb_id`](../../../server/apps/node_mgmt/models/sidecar.py#L50) 格式有差异。主动推送时 CMDB 只返回有效的[实例 UUID](../../../server/apps/cmdb/services/module_ingest.py#L576)，缺失时返回空值。拉取路径在[新建](../../../server/apps/cmdb/services/node_mgmt_sync_service.py#L1768)和[更新](../../../server/apps/cmdb/services/node_mgmt_sync_service.py#L1845)后仍传图 `_id`。[节点关联服务](../../../server/apps/node_mgmt/services/module_link.py#L124)可向空字段写入数字 ID，也允许符合条件的数字 ID 升级为 UUID。
+- `JobCollect` 是 CMDB 内部的采集入口。Stargazer [按 IP 查执行节点](../../../agents/stargazer/service/node_info_loader.py#L12)时，[节点管理](../../../server/apps/node_mgmt/nats/node.py#L1059)从任务记录读取组织范围。[作业的节点目标列表](../../../server/apps/job_mgmt/views/target.py#L248)另按调用人的组织范围向 `NodeMgmt.node_list` 查询节点。[作业网关](../../../server/apps/job_mgmt/openapi_serializers.py#L28)对节点来源要求 `node_id`，对手工目标要求 `target_id`，均不接受 `inst_uuid` 作为目标键。
+
+## 测试证据
+
+- [模型创建](../../../server/apps/cmdb/tests/test_model_service_graph_mock.py#L321)、[实例及边的身份](../../../server/apps/cmdb/tests/test_instance_identity_pure.py)、[可分配组织](../../../server/apps/cmdb/tests/test_instance_allowed_org_scope.py)和[按模型计数](../../../server/apps/cmdb/tests/test_instance_count_permission.py)覆盖模型重名、数字端点剔除、子组织范围、点名与条件授权。
+- [操作幂等](../../../server/apps/cmdb/tests/test_operation_service.py)和[事件补偿](../../../server/apps/cmdb/tests/test_operation_outbox.py)覆盖同键重试、投递失败及按图记录恢复。
+- [任务授权](../../../server/apps/cmdb/tests/test_collect_task_data_permission.py#L450)、[启用开关](../../../server/apps/cmdb/tests/test_collect_task_enabled.py)和[轮次判定](../../../server/apps/cmdb/tests/test_round_sync_gate.py)覆盖新建限制、下发失败后保留任务和无完整标记时的写入范围。
+- [主机匹配](../../../server/apps/cmdb/tests/test_host_sync_identity_pure.py)、[空来源](../../../server/apps/cmdb/tests/test_node_mgmt_sync_empty_source.py#L64)和[节点回填](../../../server/apps/cmdb/tests/test_node_mgmt_sync_persistence.py#L603)分别核对关联冲突、阻塞状态和回填给节点的数字 ID。
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+以下保留原分析日期、代码行号和图件。图中现状对应当时的代码，演进建议与待验收事项仍需单独核对。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/cmdb/`，以及它直接依赖的 Graph、NodeMgmt、Stargazer、Monitor、SystemMgmt、NATS 和 Celery 边界。
@@ -427,3 +498,5 @@ Ingestion 内部的 `collection_offset_policy.py` 集中登记主机、网络设
 保存入口共用此实现，提交后继续沿原 NodeMgmt 配置交付路径下发。`BaseNodeParams` 只解释
 登记插件的已保存偏移；Telegraf one-shot 转换时移除调度参数，保持立即执行。
 本次未新增跨模块调度器、数据库表或外部依赖；Ingestion 的对外关系不变。
+
+</details>
