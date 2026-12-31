@@ -15,7 +15,6 @@ from pyVim import connect
 from pyVim.connect import SmartConnect
 from pyVmomi import vim
 
-
 _METRIC_COUNTERS = {
     "cpu_usage_average": "cpu.usage.average",
     "cpu_usagemhz_average": "cpu.usagemhz.average",
@@ -654,38 +653,18 @@ class Vmware(PrivateCloudManage):
 
         return metric_data
 
-    def _get_vm_datastore_disk(self, obj_list, metric, data=None):
+    def _get_vm_datastore_disk(self, obj_list, metric):
+        """容量取自 vCenter summary，单位为 bytes；存储不可访问时 summary 容量无效，不输出。"""
         metric_data = {}
-        data = data or {}
-        used_latest_data = self.monitor_data("disk.used.latest", interval=300, **data)
-        capacity_latest_data = self.monitor_data("disk.capacity.latest", interval=300, **data)
-        if not all([capacity_latest_data["result"], used_latest_data["result"]]):
-            return {}
-
-        for index, used_latest in enumerate(used_latest_data["res"]):
-            vm_name = str(used_latest.entity._moId)
-            capacity_latest = capacity_latest_data["res"][index]
-            if all(
-                [
-                    capacity_latest.value,
-                    capacity_latest.value[0].value,
-                    capacity_latest.value,
-                    capacity_latest.value[0].value,
-                ]
-            ):
-                lasted_used_value = used_latest.value[0].value[-1]
-                lasted_capacity_value = capacity_latest.value[0].value[-1]
-                if metric == "disk_used_average":
-                    if lasted_used_value == 0:
-                        value = 0
-                    else:
-                        value = float(round(lasted_used_value / lasted_capacity_value * 100, 3))
-                elif metric == "disk_free_average":
-                    value = float(round(lasted_capacity_value - lasted_used_value / (1024 * 1024), 3))
-                else:
-                    continue
-                metric_data[vm_name] = value
-
+        for obj in obj_list:
+            summary = obj.summary
+            if not summary.accessible or not summary.capacity:
+                continue
+            if metric == "disk_used_average":
+                used = summary.capacity - summary.freeSpace
+                metric_data[obj._moId] = float(round(used / summary.capacity * 100, 3))
+            elif metric == "disk_free_average":
+                metric_data[obj._moId] = summary.freeSpace
         return metric_data
 
     def get_weops_monitor_data(self, **kwargs):  # noqa
@@ -1096,7 +1075,7 @@ class Vmware(PrivateCloudManage):
         # 使用新的时间转换方法
         timestamp = self._convert_server_time_to_timestamp(data["EndTime"]) * 1000
 
-        metric_data = self._get_vm_datastore_disk(filter_obj_list, metric, data=data)
+        metric_data = self._get_vm_datastore_disk(filter_obj_list, metric)
         for _obj, metric_value in metric_data.items():
             res.setdefault(_obj, {}).setdefault(metric, []).append([timestamp, metric_value])
 
