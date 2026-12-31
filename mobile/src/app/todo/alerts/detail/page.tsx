@@ -4,29 +4,39 @@ import { Fragment, Suspense, useCallback, useEffect, useMemo, useReducer, useRef
 import { createLatestRequest } from '@/utils/latestRequest';
 import { Dialog, InfiniteScroll, Popup, Tabs, Toast } from 'antd-mobile';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import MobilePageHeader from '@/components/mobile-page-header';
 import { MobileResult, MobileSkeleton } from '@/components/mobile-feedback';
 import MobileSearchBar from '@/components/mobile-search-bar';
 import { useAuth } from '@/context/auth';
+import { useLocale } from '@/context/locale';
 import { useMobileAvailability } from '@/platform/availability/context';
 import { formatAccountDateTime } from '@/platform/preferences/dateTime';
-import { getAlert, listAlertChanges, listAlertEvents, listAlertLevels, listAssignees, performAlertAction } from '@/features/todo/adapter';
+import { getAlert, listAlertChanges, listAlertEvents, listAlertLevels, listAssignees, listRelatedAlerts, performAlertAction } from '@/features/todo/adapter';
 import {
   alertNotifyStatusKey,
   alertRequestErrorKind,
   availableAlertActions,
+  displayPlaceholder,
+  formatAlertNotifyLabel,
+  formatAlertObjectDisplay,
   INITIAL_ALERT_EVENT_PAGINATION_STATE,
+  isAlertPrimaryKey,
   isPermissionDenied,
+  isStaleAlertScopedResponse,
+  joinDisplayList,
   mergePage,
   primaryAlertAction,
   reduceAlertEventPagination,
+  relatedAlertSectionErrorKind,
   type AlertAction,
   type AlertAssignee,
   type AlertChange,
   type AlertLevel,
+  type RelatedAlertsResult,
   type TodoAlert,
 } from '@/features/todo/model';
+import { RelatedAlertsPanel } from '@/features/todo/related-alerts';
 import { invalidateMobileViewSnapshots } from '@/navigation/mobile-view-cache';
 import { useTranslation } from '@/utils/i18n';
 import styles from '@/features/todo/todo.module.css';
@@ -35,8 +45,10 @@ type DetailStatus = 'loading' | 'ready' | 'error' | 'forbidden' | 'missing';
 
 function TodoAlertDetailContent() {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const { userInfo, organizationScope } = useAuth();
   const { canAccess } = useMobileAvailability();
+  const router = useRouter();
   const params = useSearchParams();
   const id = Number(params.get('id'));
   const cacheScope = organizationScope;
@@ -50,6 +62,8 @@ function TodoAlertDetailContent() {
   );
   const [changes, setChanges] = useState<AlertChange[]>([]);
   const [changeStatus, setChangeStatus] = useState<'idle' | 'loading' | 'ready' | 'error' | 'forbidden'>('idle');
+  const [related, setRelated] = useState<RelatedAlertsResult | null>(null);
+  const [relatedStatus, setRelatedStatus] = useState<'idle' | 'loading' | 'ready' | 'error' | 'forbidden' | 'missing'>('idle');
   const [pickerAction, setPickerAction] = useState<'assign' | 'reassign' | null>(null);
   const [assignees, setAssignees] = useState<AlertAssignee[]>([]);
   const [assigneeSearch, setAssigneeSearch] = useState('');
@@ -61,7 +75,16 @@ function TodoAlertDetailContent() {
   const [submitting, setSubmitting] = useState(false);
   const eventGenerationRef = useRef(0);
   const eventControllerRef = useRef<AbortController | null>(null);
+  const relatedGenerationRef = useRef(0);
+  const changeGenerationRef = useRef(0);
+  const currentIdRef = useRef(id);
+  const detailScrollRef = useRef<HTMLDivElement | null>(null);
+  const [renderedId, setRenderedId] = useState(id);
+  const [detailRequest] = useState(createLatestRequest);
+  const [relatedRequest] = useState(createLatestRequest);
+  const [changeRequest] = useState(createLatestRequest);
   const [assigneeRequest] = useState(createLatestRequest);
+  currentIdRef.current = id;
   const preferences = { locale: userInfo?.locale || 'en', timezone: userInfo?.timezone || 'Asia/Shanghai' };
   const levelMap = useMemo(() => new Map(levels.map((level) => [String(level.levelId), level])), [levels]);
 
@@ -88,21 +111,31 @@ function TodoAlertDetailContent() {
       setStatus('missing');
       return null;
     }
+    if (currentIdRef.current !== id) return null;
     if (!options?.quiet) setStatus('loading');
+    const signal = detailRequest.start();
     try {
-      const [detail, levelResult] = await Promise.all([getAlert(id), listAlertLevels().catch(() => [])]);
+      const [detail, levelResult] = await Promise.all([getAlert(id, signal), listAlertLevels(signal).catch(() => [])]);
+      if (signal.aborted || currentIdRef.current !== id) return null;
       setAlert(detail);
       setLevels(levelResult);
       setStatus('ready');
       return detail;
     } catch (error) {
+      if (signal.aborted || currentIdRef.current !== id) return null;
       setAlert(null);
       setStatus(alertRequestErrorKind(error));
       return null;
     }
-  }, [id]);
+  }, [detailRequest, id]);
 
   useEffect(() => { void loadDetail(); }, [loadDetail]);
+
+  useEffect(() => () => {
+    detailRequest.cancel();
+    changeRequest.cancel();
+    relatedRequest.cancel();
+  }, [changeRequest, detailRequest, relatedRequest]);
 
   const loadEvents = useCallback(async (targetPage = 1, append = false) => {
     if (!alert) return;
@@ -135,15 +168,83 @@ function TodoAlertDetailContent() {
   const loadChanges = useCallback(async (alertId?: string) => {
     const targetId = alertId || alert?.alertId;
     if (!targetId) return;
+    const requestAlertPk = currentIdRef.current;
+    const generation = changeGenerationRef.current;
+    const signal = changeRequest.start();
     setChangeStatus('loading');
-    try { setChanges((await listAlertChanges(targetId)).items); setChangeStatus('ready'); }
-    catch (error) { setChangeStatus(isPermissionDenied(error) ? 'forbidden' : 'error'); }
-  }, [alert]);
+    try {
+      const result = await listAlertChanges(targetId, signal);
+      if (isStaleAlertScopedResponse(
+        { aborted: signal.aborted, generation, alertPk: requestAlertPk },
+        { generation: changeGenerationRef.current, alertPk: currentIdRef.current },
+      )) return;
+      setChanges(result.items);
+      setChangeStatus('ready');
+    } catch (error) {
+      if (isStaleAlertScopedResponse(
+        { aborted: signal.aborted, generation, alertPk: requestAlertPk },
+        { generation: changeGenerationRef.current, alertPk: currentIdRef.current },
+      )) return;
+      setChangeStatus(isPermissionDenied(error) ? 'forbidden' : 'error');
+    }
+  }, [alert, changeRequest]);
+
+  const loadRelated = useCallback(async () => {
+    if (!alert) return;
+    const requestAlertPk = currentIdRef.current;
+    const generation = relatedGenerationRef.current;
+    const signal = relatedRequest.start();
+    setRelatedStatus('loading');
+    try {
+      const result = await listRelatedAlerts(alert.id, signal);
+      if (isStaleAlertScopedResponse(
+        { aborted: signal.aborted, generation, alertPk: requestAlertPk },
+        { generation: relatedGenerationRef.current, alertPk: currentIdRef.current },
+      )) return;
+      setRelated(result);
+      setRelatedStatus('ready');
+    } catch (error) {
+      if (isStaleAlertScopedResponse(
+        { aborted: signal.aborted, generation, alertPk: requestAlertPk },
+        { generation: relatedGenerationRef.current, alertPk: currentIdRef.current },
+      )) return;
+      setRelated(null);
+      setRelatedStatus(relatedAlertSectionErrorKind(error));
+    }
+  }, [alert, relatedRequest]);
+
+  if (renderedId !== id) {
+    setRenderedId(id);
+    setActiveTab('summary');
+    setAlert(null);
+    setStatus(Number.isInteger(id) && id > 0 ? 'loading' : 'missing');
+    setChanges([]);
+    setChangeStatus('idle');
+    setRelated(null);
+    setRelatedStatus('idle');
+    setSubmitting(false);
+  }
+
+  useEffect(() => {
+    const nextEventGeneration = invalidateEventRequests();
+    dispatchEvent({ type: 'reset', generation: nextEventGeneration });
+    relatedGenerationRef.current += 1;
+    relatedRequest.cancel();
+    changeGenerationRef.current += 1;
+    changeRequest.cancel();
+    closePicker();
+    if (detailScrollRef.current) detailScrollRef.current.scrollTop = 0;
+  }, [changeRequest, closePicker, id, invalidateEventRequests, relatedRequest]);
+
+  useEffect(() => {
+    if (detailScrollRef.current) detailScrollRef.current.scrollTop = 0;
+  }, [id, status]);
 
   useEffect(() => {
     if (activeTab === 'events' && eventState.status === 'idle') void loadEvents();
     if (activeTab === 'changes' && changeStatus === 'idle') void loadChanges();
-  }, [activeTab, changeStatus, eventState.status, loadChanges, loadEvents]);
+    if (activeTab === 'related' && relatedStatus === 'idle') void loadRelated();
+  }, [activeTab, changeStatus, eventState.status, loadChanges, loadEvents, loadRelated, relatedStatus]);
 
   const loadAssignees = useCallback(async (search: string, targetPage = 1, append = false) => {
     const signal = assigneeRequest.start();
@@ -191,21 +292,34 @@ function TodoAlertDetailContent() {
   const runAction = async (action: AlertAction, selected: string[] = []) => {
     if (!alert || submitting) return;
     setSubmitting(true);
+    const actionAlertPk = currentIdRef.current;
     const alertId = alert.alertId;
+    const stillOnActionAlert = () => currentIdRef.current === actionAlertPk;
     try {
       const message = await performAlertAction(action, alertId, selected);
       invalidateMobileViewSnapshots(cacheScope, ['todo-root']);
+      if (!stillOnActionAlert()) return;
       Toast.show({ icon: 'success', content: message || t('todo.actionSuccess') });
       closePicker();
       // 静默刷新详情，并立刻重拉变更记录（不依赖当前 Tab）
+      if (!stillOnActionAlert()) return;
       const nextEventGeneration = invalidateEventRequests();
       await loadDetail({ quiet: true });
+      if (!stillOnActionAlert()) return;
       dispatchEvent({ type: 'reset', generation: nextEventGeneration });
+      relatedGenerationRef.current += 1;
+      relatedRequest.cancel();
+      setRelated(null);
+      setRelatedStatus('idle');
       await loadChanges(alertId);
     } catch (error) {
+      if (!stillOnActionAlert()) return;
       Toast.show({ icon: 'fail', content: error instanceof Error ? error.message : t('todo.actionFailed') });
+      if (!stillOnActionAlert()) return;
       await loadDetail({ quiet: true });
-    } finally { setSubmitting(false); }
+    } finally {
+      if (stillOnActionAlert()) setSubmitting(false);
+    }
   };
 
   const handleAction = async (action: AlertAction) => {
@@ -276,21 +390,37 @@ function TodoAlertDetailContent() {
   const secondaryActions = actions.filter((action) => action !== primaryAction);
   const level = levelMap.get(alert.levelId);
   const formatTime = (value: string) => value ? formatAccountDateTime(value, preferences) : '--';
-  const resource = alert.resourceName || alert.resourceId || alert.sourceName || '--';
-  const operator = alert.operatorDisplay.trim();
-  const summaryStrip = [alert.duration || '--', resource, operator].filter(Boolean).join(' · ');
+  const objectDisplay = formatAlertObjectDisplay(alert, locale);
+  const resource = objectDisplay.objectLines.join(locale.toLowerCase().startsWith('en') ? ', ' : '、') || '--';
+  const operator = displayPlaceholder(alert.operatorDisplay);
+  const owners = joinDisplayList(alert.owners, locale);
+  const sourceNames = joinDisplayList(alert.sourceNames, locale);
+  const pushSourceIds = joinDisplayList(alert.pushSourceIds, locale);
+  const summaryStrip = [alert.duration || '--', resource, operator === '--' ? '' : operator].filter(Boolean).join(' · ');
   const notifyKey = alertNotifyStatusKey(alert.notifyStatus);
+  const notifyLabel = formatAlertNotifyLabel(
+    alert.notifyStatus,
+    alert.notifyTotal,
+    (key, fallback) => t(key, fallback),
+    (count) => t('todo.notifyCount', undefined, { count }),
+  );
   const detailFields: Array<[string, ReactNode]> = [
     [t('todo.fields.firstEvent'), formatTime(alert.firstEventTime)],
     [t('todo.fields.lastEvent'), formatTime(alert.lastEventTime)],
     [t('todo.fields.duration'), alert.duration || '--'],
-    [t('todo.fields.operator'), operator || '--'],
-    [t('todo.fields.source'), alert.sourceName || '--'],
-    [t('todo.fields.resourceType'), alert.resourceType || '--'],
-    [t('todo.fields.resourceName'), resource],
+    [t('todo.fields.operator'), operator],
+    [t('todo.fields.owners'), owners],
     [t('todo.fields.notifyStatus'), (
       <span key="notifyStatus" className={styles.notifyStatusTag} data-status={notifyKey}>
-        {t(`todo.notifyStatus.${notifyKey}`, alert.notifyStatus || t('todo.notifyStatus.not_notified'))}
+        {notifyLabel}
+      </span>
+    )],
+    [t('todo.fields.source'), sourceNames],
+    [t('todo.fields.monitorSource'), pushSourceIds],
+    ...(objectDisplay.hideObjectType ? [] : [[t('todo.fields.resourceType'), objectDisplay.objectType] as [string, ReactNode]]),
+    [t('todo.fields.resourceName'), (
+      <span key="object" className={styles.objectLines}>
+        {objectDisplay.objectLines.map((line, index) => <span key={`${index}-${line}`}>{line}</span>)}
       </span>
     )],
   ];
@@ -302,7 +432,7 @@ function TodoAlertDetailContent() {
   return (
     <main className={styles.page}>
       {header}
-      <div className={styles.detailScroll}>
+      <div className={styles.detailScroll} ref={detailScrollRef}>
         <section
           className={styles.summaryCard}
           data-status={alert.status}
@@ -324,7 +454,7 @@ function TodoAlertDetailContent() {
           <div className={styles.detailMeta}>
             <span className={styles.detailMetaItem}>
               <span className={styles.detailMetaLabel}>{t('todo.fields.source')}</span>
-              <span className={styles.detailMetaValue}>{alert.sourceName || '--'}</span>
+              <span className={styles.detailMetaValue}>{sourceNames}</span>
             </span>
             <span className={styles.detailMetaItem}>
               <span className={styles.detailMetaLabel}>{t('todo.fields.alertId')}</span>
@@ -332,10 +462,11 @@ function TodoAlertDetailContent() {
             </span>
           </div>
         </section>
-        <Tabs className={styles.detailTabs} activeKey={activeTab} onChange={setActiveTab}>
+        <Tabs className={styles.detailTabs} activeKey={activeTab} onChange={setActiveTab} stretch={false}>
           <Tabs.Tab key="summary" title={t('todo.sections.summary')} />
           <Tabs.Tab key="events" title={`${t('todo.sections.events')} (${alert.eventCount})`} />
           <Tabs.Tab key="changes" title={t('todo.sections.changes')} />
+          <Tabs.Tab key="related" title={t('todo.sections.related')} />
         </Tabs>
         {activeTab === 'summary' && <section className={styles.sectionCard} aria-label={t('todo.sections.alertInfo')}><div className={styles.detailGrid}>{detailFields.map(([label, value]) => <Fragment key={label}><span className={styles.detailLabel}>{label}</span><span className={styles.detailValue}>{value}</span></Fragment>)}</div><div className={styles.contentBlock}><span className={styles.contentLabel}>{t('todo.fields.content')}</span>{alert.content || '--'}</div></section>}
         {activeTab === 'events' && (
@@ -378,6 +509,20 @@ function TodoAlertDetailContent() {
           )
         )}
         {activeTab === 'changes' && (changeStatus === 'loading' ? <MobileSkeleton label={t('common.loading')} variant="list" rows={3} compact /> : changeStatus === 'forbidden' ? sectionState(changeStatus, () => undefined, true) : changeStatus === 'error' ? sectionState(changeStatus, () => void loadChanges()) : changes.length === 0 ? <MobileResult kind="empty" title={t('todo.noChanges')} compact /> : <section className={styles.sectionCard}><div className={styles.timeline}>{changes.map((change) => <article className={styles.timelineItem} key={change.id}><strong className={styles.timelineTitle}>{change.operatorObject || change.action}</strong><span className={styles.timelineMeta}>{formatTime(change.createdAt)} · {change.operator}</span><span className={styles.timelineBody}>{change.overview || '--'}</span></article>)}</div></section>)}
+        {activeTab === 'related' && (
+          <RelatedAlertsPanel
+            status={relatedStatus}
+            data={related}
+            levelMap={levelMap}
+            disabled={submitting}
+            onRetry={() => void loadRelated()}
+            onOpen={(relatedId) => {
+              if (submitting) return;
+              if (!isAlertPrimaryKey(relatedId)) return;
+              router.push(`/todo/alerts/detail?id=${relatedId}`);
+            }}
+          />
+        )}
       </div>
       {actions.length > 0 && primaryAction && (
         <div className={styles.actionBar}>

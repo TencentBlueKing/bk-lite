@@ -97,6 +97,8 @@
     "emptyHint": "下拉刷新可获取最新告警",
     "noEvents": "暂无事件",
     "noChanges": "暂无变更记录",
+    "noRelatedAlerts": "最近 1 小时内暂无相关告警",
+    "notifyCount": "（{count}次）",
     "unassigned": "未分派",
     "assigneeLoadFailed": "处理人加载失败",
     "searchAssignee": "搜索处理人",
@@ -124,14 +126,15 @@
     },
     "notifyStatus": {
       "not_notified": "未通知",
-      "success": "成功",
-      "failed": "失败",
+      "success": "通知成功",
+      "failed": "通知失败",
       "partial_success": "部分成功"
     },
     "sections": {
       "summary": "摘要",
       "events": "事件",
       "changes": "变更记录",
+      "related": "相关告警推荐",
       "alertInfo": "告警信息"
     },
     "fields": {
@@ -139,14 +142,30 @@
       "status": "状态",
       "duration": "持续时间",
       "operator": "处理人",
+      "owners": "责任人",
       "firstEvent": "首次事件",
       "lastEvent": "最近事件",
-      "source": "来源",
+      "source": "集成源",
+      "monitorSource": "监控源",
       "alertId": "告警 ID",
-      "resourceType": "资源类型",
-      "resourceName": "资源名称",
-      "notifyStatus": "通知状态",
+      "resourceType": "对象类型",
+      "resourceName": "对象",
+      "notifyStatus": "通知情况",
       "content": "告警内容"
+    },
+    "related": {
+      "clearlyRelated": "清晰相关",
+      "maybeRelated": "可能关联",
+      "similarity": "相似度",
+      "reason": "关联原因"
+    },
+    "matchReason": {
+      "keyEvent": "关键事件",
+      "sameService": "相同服务",
+      "sameLocation": "相同位置",
+      "sameResource": "相同资源",
+      "relatedMetric": "相关指标",
+      "relatedAlert": "相关告警"
     },
     "actions": {
       "assign": "分派",

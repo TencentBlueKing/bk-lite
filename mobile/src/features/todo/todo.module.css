@@ -431,8 +431,14 @@
   border-bottom: 1px solid var(--color-border-1);
 }
 .detailTabs :global(.adm-tabs-header) { border: 0; }
-.detailTabs :global(.adm-tabs-tab-list) { gap: 20px; }
-.detailTabs :global(.adm-tabs-tab-wrapper) { flex: 0 1 auto; }
+.detailTabs :global(.adm-tabs-tab-list) {
+  gap: 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.detailTabs :global(.adm-tabs-tab-list)::-webkit-scrollbar { display: none; }
+.detailTabs :global(.adm-tabs-tab-wrapper) { flex: 0 0 auto; }
 .detailTabs :global(.adm-tabs-tab) {
   min-width: 48px;
   min-height: 42px;
@@ -440,6 +446,7 @@
   font-size: var(--font-size-body);
   font-weight: 500;
   color: var(--color-text-3);
+  white-space: nowrap;
 }
 .detailTabs :global(.adm-tabs-tab-active) {
   font-weight: 650;
@@ -480,7 +487,11 @@
   border-bottom: 1px solid var(--color-border-1);
 }
 
-.detailLabel { font-size: var(--font-size-secondary); color: var(--color-text-3); }
+.detailLabel {
+  font-size: var(--font-size-secondary);
+  color: var(--color-text-3);
+  overflow-wrap: anywhere;
+}
 .detailValue {
   min-width: 0;
   display: flex;
@@ -493,20 +504,27 @@
   overflow-wrap: anywhere;
 }
 
+.objectLines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-end;
+}
+
 /* 对齐 Web NotificationStatusTooltip / 列表 Tag：success / error / warning / default */
 .notifyStatusTag {
   display: inline-flex;
   box-sizing: border-box;
   max-width: 100%;
-  height: 22px;
-  padding: 0 7px;
+  min-height: 22px;
+  padding: 2px 7px;
   align-items: center;
-  overflow: hidden;
+  overflow: visible;
   font-size: var(--font-size-secondary);
   font-weight: 550;
-  line-height: 1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  white-space: normal;
   border: 1px solid var(--color-border-2);
   border-radius: 4px;
   background: var(--color-fill-2);
@@ -547,6 +565,102 @@
   font-weight: 650;
   color: var(--color-text-3);
   letter-spacing: .04em;
+}
+
+.relatedPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 12px 12px;
+}
+
+.relatedGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.relatedGroupTitle {
+  margin: 0;
+  padding: 0 4px;
+  font-size: var(--font-size-secondary);
+  font-weight: 650;
+  color: var(--color-text-3);
+}
+
+.relatedList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.relatedCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 14px;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-1);
+  border-radius: 12px;
+}
+
+.relatedCard:disabled {
+  cursor: default;
+  opacity: .72;
+}
+.relatedCard:active:not(:disabled) { background: var(--color-fill-1); }
+.relatedCard:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
+.relatedCardTop,
+.relatedMeta,
+.relatedReason {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.relatedStatusPill {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  max-width: 100%;
+  min-height: 18px;
+  padding: 2px 7px;
+  font-size: var(--font-size-secondary);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-text-3);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  background: var(--color-fill-2);
+  border-radius: 6px;
+}
+
+.relatedTitle {
+  min-width: 0;
+  font-size: var(--font-size-body);
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.relatedScore,
+.relatedLevel,
+.relatedReasonLabel {
+  flex: 0 0 auto;
+  font-size: var(--font-size-secondary);
+  color: var(--color-text-3);
+}
+
+.relatedReason {
+  font-size: var(--font-size-secondary);
+  color: var(--color-text-2);
 }
 
 .timeline {
@@ -779,6 +893,7 @@
 
 @media (max-width: 340px) {
   .detailTabs :global(.adm-tabs-tab-list) { gap: 14px; }
+  .relatedPanel { padding-right: 10px; padding-left: 10px; }
   .alertCard { gap: 10px; padding: 12px; }
   .alertCard::after { right: 12px; left: 27px; }
   .severityMark { width: 3px; }

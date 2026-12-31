@@ -21,6 +21,7 @@ import {
   buildConversationHref,
   selectConversationApplication,
 } from '@/utils/conversationRoute';
+import { markNextMobileReplace } from '@/navigation/replace-intent';
 import { buildSessionsCacheScope } from '@/utils/conversationCache';
 import { useAuth } from '@/context/auth';
 
@@ -115,6 +116,7 @@ export default function ConversationDetail() {
         sessionId: currentSessionId,
         nodeId: requestedNodeId || undefined,
       });
+      markNextMobileReplace(newUrl);
       router.replace(newUrl);
     }
   }, [currentSessionId, botId, requestedNodeId, router, sessionId]);

@@ -2,15 +2,30 @@
 
 import {
   createContext,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   type ReactNode,
 } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { isTauriApp } from '@/utils/tauriFetch';
+import {
+  EMPTY_MOBILE_ROUTE_HISTORY,
+  MOBILE_ROOT_ROUTES,
+  canMobileRouteHistoryGoBack,
+  mobileRouteLocation,
+  normalizeMobilePathname,
+  reduceMobileRouteHistory,
+  type MobileRouteHistory,
+} from '@/navigation/route-stack';
+import {
+  consumeMobileReplaceIntent,
+  markNextMobileReplace,
+} from '@/navigation/replace-intent';
 
 interface MobileNavigationContextValue {
   back: (fallbackHref: string) => void;
@@ -22,15 +37,7 @@ interface MobileBackOptions {
 }
 
 const MobileNavigationContext = createContext<MobileNavigationContextValue | null>(null);
-const ROOT_ROUTES = new Set([
-  '/',
-  '/login',
-  '/todo',
-  '/monitor',
-  '/assets',
-  '/workbench',
-  '/profile',
-]);
+const ROOT_ROUTES = MOBILE_ROOT_ROUTES;
 
 export function shouldEnableNativeBackGesture(pathname: string) {
   if (pathname === '/conversation' || ROOT_ROUTES.has(pathname)) return false;
@@ -47,17 +54,38 @@ function getPathname(href: string) {
   return href.split(/[?#]/, 1)[0] || '/';
 }
 
-export function MobileNavigationProvider({ children }: { children: ReactNode }) {
+const ROUTE_HISTORY_INDEX_KEY = '__bkMobileRouteIndex';
+
+function readStampedRouteHistoryIndex() {
+  if (typeof window === 'undefined') return null;
+  const state = window.history.state;
+  if (!state || typeof state !== 'object') return null;
+  const stamped = (state as Record<string, unknown>)[ROUTE_HISTORY_INDEX_KEY];
+  return typeof stamped === 'number' ? stamped : null;
+}
+
+function stampRouteHistoryIndex(index: number) {
+  if (typeof window === 'undefined') return;
+  const state = window.history.state;
+  const current = state && typeof state === 'object' ? state as Record<string, unknown> : {};
+  if (current[ROUTE_HISTORY_INDEX_KEY] === index) return;
+  window.history.replaceState({ ...current, [ROUTE_HISTORY_INDEX_KEY]: index }, '');
+}
+
+function MobileNavigationProviderInner({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
-  const routeStackRef = useRef<string[]>([]);
+  const routeHistoryRef = useRef<MobileRouteHistory>(EMPTY_MOBILE_ROUTE_HISTORY);
   const popStatePendingRef = useRef(false);
+  const popIndexRef = useRef<number | null>(null);
+  const location = mobileRouteLocation(pathname, searchParams.toString() ? `?${searchParams.toString()}` : '');
 
   useEffect(() => {
     if (!isTauriApp()) return;
 
     let active = true;
-    const normalizedPathname = pathname.replace(/\/+$/, '') || '/';
+    const normalizedPathname = normalizeMobilePathname(pathname);
     const enabled = shouldEnableNativeBackGesture(normalizedPathname);
     void import('@tauri-apps/api/core')
       .then(({ invoke }) => {
@@ -73,47 +101,38 @@ export function MobileNavigationProvider({ children }: { children: ReactNode }) 
     };
   }, [pathname]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const markPopState = () => {
       popStatePendingRef.current = true;
+      popIndexRef.current = readStampedRouteHistoryIndex();
     };
 
     window.addEventListener('popstate', markPopState);
-    return () => window.removeEventListener('popstate', markPopState);
+    return () => {
+      window.removeEventListener('popstate', markPopState);
+    };
   }, []);
 
-  useEffect(() => {
-    const stack = routeStackRef.current;
-    const normalizedPathname = pathname.replace(/\/+$/, '') || '/';
-
-    if (ROOT_ROUTES.has(normalizedPathname)) {
-      routeStackRef.current = [normalizedPathname];
-      popStatePendingRef.current = false;
-      return;
-    }
-    const previousRoute = stack.at(-2);
-
-    if (popStatePendingRef.current || previousRoute === pathname) {
-      const routeIndex = stack.lastIndexOf(pathname);
-      routeStackRef.current = routeIndex >= 0
-        ? stack.slice(0, routeIndex + 1)
-        : [pathname];
-    } else if (stack.at(-1) !== pathname) {
-      stack.push(pathname);
-    }
-
+  useLayoutEffect(() => {
+    routeHistoryRef.current = reduceMobileRouteHistory(routeHistoryRef.current, location, {
+      popState: popStatePendingRef.current,
+      popIndex: popStatePendingRef.current ? popIndexRef.current : null,
+      replace: consumeMobileReplaceIntent(location),
+    });
     popStatePendingRef.current = false;
-  }, [pathname]);
+    popIndexRef.current = null;
+    stampRouteHistoryIndex(routeHistoryRef.current.index);
+  }, [location]);
 
   const back = useCallback((fallbackHref: string) => {
-    const stack = routeStackRef.current;
-    if (stack.length > 1) {
+    if (canMobileRouteHistoryGoBack(routeHistoryRef.current)) {
       router.back();
       return;
     }
 
     const fallbackPathname = getPathname(fallbackHref);
-    routeStackRef.current = [fallbackPathname];
+    routeHistoryRef.current = { entries: [fallbackPathname], index: 0 };
+    markNextMobileReplace(fallbackHref);
     router.replace(fallbackHref);
   }, [router]);
 
@@ -123,6 +142,31 @@ export function MobileNavigationProvider({ children }: { children: ReactNode }) 
     <MobileNavigationContext.Provider value={value}>
       {children}
     </MobileNavigationContext.Provider>
+  );
+}
+
+function MobileNavigationFallback({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const back = useCallback((fallbackHref: string) => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+      return;
+    }
+    router.replace(fallbackHref);
+  }, [router]);
+  const value = useMemo(() => ({ back }), [back]);
+  return (
+    <MobileNavigationContext.Provider value={value}>
+      {children}
+    </MobileNavigationContext.Provider>
+  );
+}
+
+export function MobileNavigationProvider({ children }: { children: ReactNode }) {
+  return (
+    <Suspense fallback={<MobileNavigationFallback>{children}</MobileNavigationFallback>}>
+      <MobileNavigationProviderInner>{children}</MobileNavigationProviderInner>
+    </Suspense>
   );
 }
 

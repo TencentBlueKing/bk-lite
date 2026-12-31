@@ -40,15 +40,66 @@ export interface TodoAlert {
   operators: string[];
   operatorDisplay: string;
   sourceName: string;
+  sourceNames: string[];
+  pushSourceIds: string[];
+  owners: string[];
   resourceId: string;
   resourceName: string;
   resourceType: string;
+  monitorObjects: AlertMonitorObject[];
   notifyStatus: string;
+  notifyTotal: number;
   createdAt: string;
   updatedAt: string;
   firstEventTime: string;
   lastEventTime: string;
   eventCount: number;
+}
+
+export interface AlertMonitorObject {
+  monitorId: string;
+  resourceType: string;
+  resourceName: string;
+}
+
+export const RELATED_ALERTS_TIME_WINDOW = 60;
+export const RELATED_ALERTS_LIMIT = 20;
+export const RELATED_ALERT_CLEAR_THRESHOLD = 50;
+
+export const RELATED_MATCH_REASON_KEYS = {
+  关键事件: 'keyEvent',
+  相同服务: 'sameService',
+  相同位置: 'sameLocation',
+  相同资源: 'sameResource',
+  相关指标: 'relatedMetric',
+  相关告警: 'relatedAlert',
+} as const;
+
+export type RelatedMatchReasonKey = typeof RELATED_MATCH_REASON_KEYS[keyof typeof RELATED_MATCH_REASON_KEYS];
+
+export interface RelatedAlertItem {
+  id: number;
+  alertId: string;
+  title: string;
+  levelId: string;
+  status: string;
+  similarityScore: number;
+  matchReason: string;
+}
+
+export interface RelatedAlertsResult {
+  items: RelatedAlertItem[];
+}
+
+export interface RelatedAlertGroups {
+  clearlyRelated: RelatedAlertItem[];
+  maybeRelated: RelatedAlertItem[];
+}
+
+export interface AlertObjectDisplay {
+  hideObjectType: boolean;
+  objectType: string;
+  objectLines: string[];
 }
 
 export interface AlertEvent {
@@ -229,4 +280,169 @@ export function alertRequestErrorKind(error: unknown): 'forbidden' | 'missing' |
 
 export function isPermissionDenied(error: unknown) {
   return alertRequestErrorKind(error) === 'forbidden';
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
+}
+
+function asText(value: unknown) {
+  return value === null || value === undefined ? '' : String(value);
+}
+
+function asNumber(value: unknown) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function asStringList(value: unknown) {
+  return Array.isArray(value) ? value.map(asText).map((item) => item.trim()).filter(Boolean) : [];
+}
+
+export function isEnglishLocale(locale: string | null | undefined) {
+  return (locale || '').toLowerCase().startsWith('en');
+}
+
+export function displayPlaceholder(value: string | null | undefined) {
+  const normalized = (value || '').trim();
+  return normalized || '--';
+}
+
+export function joinDisplayList(values: readonly string[], locale: string | null | undefined) {
+  const items = values.map((item) => item.trim()).filter(Boolean);
+  if (!items.length) return '--';
+  return items.join(isEnglishLocale(locale) ? ', ' : '、');
+}
+
+export function mapMonitorObjects(value: unknown): AlertMonitorObject[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((entry) => {
+    const item = asRecord(entry);
+    return {
+      monitorId: asText(item.monitor_id),
+      resourceType: asText(item.resource_type),
+      resourceName: asText(item.resource_name),
+    };
+  });
+}
+
+export function mapTodoAlert(value: unknown): TodoAlert {
+  const item = asRecord(value);
+  return {
+    id: asNumber(item.id),
+    alertId: asText(item.alert_id),
+    title: asText(item.title),
+    content: asText(item.content),
+    status: asText(item.status),
+    levelId: asText(item.level),
+    duration: asText(item.duration),
+    operators: asStringList(item.operator),
+    operatorDisplay: asText(item.operator_user),
+    sourceName: asText(item.source_name),
+    sourceNames: asStringList(item.source_names),
+    pushSourceIds: asStringList(item.push_source_ids),
+    owners: asStringList(item.owners),
+    resourceId: asText(item.resource_id),
+    resourceName: asText(item.resource_name),
+    resourceType: asText(item.resource_type),
+    monitorObjects: mapMonitorObjects(item.monitor_objects),
+    notifyStatus: asText(item.notify_status),
+    notifyTotal: asNumber(item.notify_total),
+    createdAt: asText(item.created_at),
+    updatedAt: asText(item.updated_at),
+    firstEventTime: asText(item.first_event_time),
+    lastEventTime: asText(item.last_event_time),
+    eventCount: asNumber(item.event_count),
+  };
+}
+
+export function formatAlertNotifyLabel(
+  status: string | null | undefined,
+  total: number,
+  translate: (key: string, fallback?: string) => string,
+  countSuffix: (count: number) => string,
+) {
+  const notifyKey = alertNotifyStatusKey(status);
+  const label = translate(`todo.notifyStatus.${notifyKey}`, status || translate('todo.notifyStatus.not_notified'));
+  if (notifyKey === 'not_notified' || !(total > 0)) return label;
+  return `${label}${countSuffix(total)}`;
+}
+
+export function formatMonitorObjectLine(
+  object: Pick<AlertMonitorObject, 'resourceType' | 'resourceName'>,
+  locale: string | null | undefined,
+) {
+  const separator = isEnglishLocale(locale) ? ': ' : '：';
+  return `${displayPlaceholder(object.resourceType)}${separator}${displayPlaceholder(object.resourceName)}`;
+}
+
+/** 口径 1A：有 monitor_objects 时隐藏对象类型，对象逐条展示；否则分开展示且空值 `--`，不回退 resourceId/sourceName。 */
+export function formatAlertObjectDisplay(
+  alert: Pick<TodoAlert, 'monitorObjects' | 'resourceType' | 'resourceName'>,
+  locale: string | null | undefined,
+): AlertObjectDisplay {
+  if (alert.monitorObjects.length > 0) {
+    return {
+      hideObjectType: true,
+      objectType: '--',
+      objectLines: alert.monitorObjects.map((object) => formatMonitorObjectLine(object, locale)),
+    };
+  }
+  return {
+    hideObjectType: false,
+    objectType: displayPlaceholder(alert.resourceType),
+    objectLines: [displayPlaceholder(alert.resourceName)],
+  };
+}
+
+export function relatedMatchReasonKey(reason: string): RelatedMatchReasonKey | null {
+  return RELATED_MATCH_REASON_KEYS[reason as keyof typeof RELATED_MATCH_REASON_KEYS] ?? null;
+}
+
+export function isAlertPrimaryKey(id: unknown): id is number {
+  return typeof id === 'number' && Number.isInteger(id) && id > 0;
+}
+
+export function mapRelatedAlertItem(value: unknown): RelatedAlertItem {
+  const item = asRecord(value);
+  return {
+    id: asNumber(item.id),
+    alertId: asText(item.alert_id),
+    title: asText(item.title),
+    levelId: asText(item.level),
+    status: asText(item.status),
+    similarityScore: asNumber(item.similarity_score),
+    matchReason: asText(item.match_reason),
+  };
+}
+
+export function mapRelatedAlertsResult(value: unknown): RelatedAlertsResult {
+  const item = asRecord(value);
+  const items = Array.isArray(item.items)
+    ? item.items.map(mapRelatedAlertItem).filter((entry) => isAlertPrimaryKey(entry.id))
+    : [];
+  return { items };
+}
+
+export function groupRelatedAlerts(items: readonly RelatedAlertItem[]): RelatedAlertGroups {
+  return {
+    clearlyRelated: items.filter((item) => item.similarityScore >= RELATED_ALERT_CLEAR_THRESHOLD),
+    maybeRelated: items.filter((item) => item.similarityScore < RELATED_ALERT_CLEAR_THRESHOLD),
+  };
+}
+
+/** 详情已成功加载后，related 的 403 显示无权限，404 显示不存在；result=false 与其它错误可重试。 */
+export function relatedAlertSectionErrorKind(error: unknown): 'forbidden' | 'missing' | 'error' {
+  const kind = alertRequestErrorKind(error);
+  if (kind === 'forbidden' || kind === 'missing') return kind;
+  return 'error';
+}
+
+export function isStaleAlertScopedResponse(
+  request: { aborted: boolean; generation: number; alertPk: number },
+  current: { generation: number; alertPk: number },
+) {
+  return request.aborted
+    || request.generation !== current.generation
+    || request.alertPk !== current.alertPk;
 }
