@@ -1994,6 +1994,33 @@ def _is_success(result: dict[str, Any]) -> bool:
     return True
 
 
+def _rewrite_verify_success_reason(host: GovernanceTaskHost, target: PatchTarget, execution_id: str) -> None:
+    """验证成功后把主机原因改成评估结论，扫描原文留在日志。"""
+    try:
+        task_id = int(str(execution_id).split(":", 1)[0])
+    except (TypeError, ValueError):
+        return
+    task = GovernanceTask.objects.filter(pk=task_id, task_type=GovernanceTaskType.VERIFY).first()
+    if task is None:
+        return
+    reasons = []
+    seen = set()
+    for entry in task.result_snapshot or []:
+        if int(entry.get("host_id") or 0) != target.id:
+            continue
+        text = str(entry.get("reason") or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            reasons.append(text)
+    if not reasons:
+        return
+    reason = "；".join(reasons)
+    if host.reason == reason:
+        return
+    GovernanceTaskHost.objects.filter(pk=host.pk, stage="completed").update(reason=reason, updated_at=timezone.now())
+    host.reason = reason
+
+
 def _result_reason(result: dict[str, Any]) -> str:
     if not isinstance(result, dict):
         return str(result)[:512]
@@ -3195,6 +3222,7 @@ def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id:
         )
         if written:
             _update_binding_after_assess(target, success=True, result=result, execution_id=execution_id)
+            _rewrite_verify_success_reason(host, target, execution_id)
     else:
         written = _record_host_result(
             host,
@@ -3846,6 +3874,11 @@ def run_governance_host(task: GovernanceTask, target_id: int) -> None:
                         requirement__patch_id__in=selected_patch_ids,
                         status=RequirementAssessmentStatus.MISSING,
                     ).values_list("requirement__patch_id", flat=True)
+                )
+                from apps.patch_mgmt.services.requirement_decision import remediable_unknown_pairs
+
+                remediable_patch_ids.update(
+                    patch_id for host_id, patch_id in remediable_unknown_pairs({target_id: binding}, selected_patch_ids) if host_id == target_id
                 )
             if not selected_patch_ids or remediable_patch_ids != set(selected_patch_ids):
                 _record_host_result(

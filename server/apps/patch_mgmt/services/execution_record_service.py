@@ -10,6 +10,7 @@ from typing import Any
 
 from apps.patch_mgmt.constants import GovernanceTaskType
 from apps.patch_mgmt.models import BaselineRequirement, GovernanceTask, GovernanceTaskHost, HostBaselineBinding, HostComplianceSnapshot, Patch
+from apps.patch_mgmt.services.requirement_decision import localize_assessment_reason
 from apps.patch_mgmt.utils.i18n import patch_message
 
 STATUS_COLORS = {
@@ -670,6 +671,14 @@ def build_risk_item_detail(
     status = _item_status(root, item, request)
     display, color = _status_meta(request, status)
     verification = _verification_result(root, item, request)
+    verify_reason = localize_assessment_reason(request, str((verification or {}).get("reason") or ""))
+    if verify_reason:
+        for step in steps:
+            if step["key"] != GovernanceTaskType.VERIFY:
+                continue
+            for attempt in step["attempts"]:
+                if attempt["status"] == "completed":
+                    attempt["reason"] = verify_reason
     default_patch = _default_patch_label(request)
     return {
         **item,

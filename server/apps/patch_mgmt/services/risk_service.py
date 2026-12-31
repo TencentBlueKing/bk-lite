@@ -313,6 +313,33 @@ def _compute_remediation(
         install_host = index.host(install_task, target_id)
         if install_host:
             if install_host.stage == "pending_reboot":
+                completed_reboot = index.latest(
+                    target_id,
+                    patch_id,
+                    GovernanceTaskType.REBOOT,
+                    (GovernanceTaskStatus.COMPLETED,),
+                )
+                completed_verify = index.latest(
+                    target_id,
+                    patch_id,
+                    GovernanceTaskType.VERIFY,
+                    (GovernanceTaskStatus.COMPLETED,),
+                )
+                if completed_reboot and completed_verify:
+                    reboot_host = index.host(completed_reboot, target_id)
+                    verify_host = index.host(completed_verify, target_id)
+                    install_finished = install_task.finished_at or install_task.created_at
+                    reboot_finished = completed_reboot.finished_at or completed_reboot.created_at
+                    verify_finished = completed_verify.finished_at or completed_verify.created_at
+                    if (
+                        reboot_host
+                        and reboot_host.stage == "completed"
+                        and verify_host
+                        and verify_host.stage == "completed"
+                        and reboot_finished >= install_finished
+                        and verify_finished >= reboot_finished
+                    ):
+                        return RemediationStatus.FIXED if compliance == RiskCompliance.SATISFIED else RemediationStatus.FAILED
                 return RemediationStatus.PENDING_REBOOT
             elif install_host.stage == "failed":
                 # 安装失败
