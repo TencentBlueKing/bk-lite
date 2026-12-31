@@ -1,8 +1,6 @@
 # 系统管理 Teams 集成产品决策记忆
 
-- 最近更新：2026-12-30
-- 当前规格：`specs/changes/teams-login-sync-im-group/spec.md`
-- 上一期通知规格：`specs/changes/teams-im-notification-provider/spec.md`
+- 最近更新：2026-12-31
 
 ## 产品定位
 
@@ -26,9 +24,11 @@
 - 外部稳定身份与接收标识使用 Graph 用户 `id`；邮箱可用于匹配，不作为主键。
 - Entra 应用（租户 ID、客户端 ID、客户端密钥）放在基础连接；委托工作账号 UPN 与密码放在 IM 应用通知连接配置。应用令牌仍用于拉用户和建 chat，委托账号用于发消息。登录不使用该委托账号。
 - 账号关联更新拉人对齐飞书 `page_size`：第一页自报 `$top=999` 且 `$filter=userType eq 'Member'`，跟 `@odata.nextLink`，100 页帽，超限失败不截断。不靠 Graph `@odata.count` 驱动分页。两到三万工作账号约 21–31 页。通知渠道不再自己同步映射。
-- 登录授权地址使用实例 `tenant_id`，不用 `common`。个人账号、来宾和未匹配用户默认拒绝，不自动建号。
+- 基础连接 `tenant_id` 必须是目录 GUID。域名、`common` 等非 GUID 在配置校验阶段拒绝。
+- 登录走授权码，不走委托通知账号。授权地址使用实例 `tenant_id`，不用 `common`。启动登录时保存当时算出的完整 `redirect_uri`，回调复用该值换票。个人账号、来宾和未匹配用户默认拒绝，不自动建号。
 - 用户同步只拉 Member，不生成下级组织；用户进入管理员指定的本地根组织。根范围字段用本地哨兵 `__local_root__`，不提供部门树。
 - 事故建群复用现有 Incident IM 状态机。Graph 群聊至少 2 人，由适配器把委托账号算进去。
+- Entra 应用需登记平台回调地址。登录需委托权限 `User.Read`；用户同步需应用程序权限 `User.Read.All`；事故建群需应用程序权限 `Chat.Create` 和 `ChatMember.ReadWrite.All`；确认已有群需应用程序权限 `Chat.ReadBasic.All`；发消息需委托权限 `User.Read` 和 `ChatMessage.Send`。委托账号仍须允许无 MFA 的 ROPC，供发消息使用。
 
 ## 明确后置
 
