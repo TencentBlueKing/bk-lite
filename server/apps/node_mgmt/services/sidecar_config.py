@@ -88,7 +88,7 @@ class SidecarConfigService:
         config_path = cls._get_config_path(node)
 
         if node.operating_system == NodeConstants.WINDOWS_OS:
-            command = f"Get-Content -Path '{config_path}' -Raw"
+            command = f"Get-Content -Path '{config_path}' -Raw -Encoding UTF8"
             shell = "powershell"
         else:
             command = f"cat {shlex.quote(config_path)}"
@@ -129,14 +129,14 @@ class SidecarConfigService:
             config, default_flow_style=False, allow_unicode=True
         )
 
+        encoded_content = base64.b64encode(config_content.encode("utf-8")).decode("ascii")
         if node.operating_system == NodeConstants.WINDOWS_OS:
-            escaped_content = config_content.replace("'", "''")
-            command = f"Set-Content -Path '{config_path}' -Value '{escaped_content}'"
+            command = (
+                f"[System.IO.File]::WriteAllBytes('{config_path}', "
+                f"[Convert]::FromBase64String('{encoded_content}'))"
+            )
             shell = "powershell"
         else:
-            encoded_content = base64.b64encode(config_content.encode("utf-8")).decode(
-                "ascii"
-            )
             command = (
                 f"printf %s {shlex.quote(encoded_content)} "
                 f"| base64 -d > {shlex.quote(config_path)}"
