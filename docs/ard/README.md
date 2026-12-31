@@ -8,13 +8,13 @@ ARD 按代码组织模块入口、数据流和依赖证据。当前代码、配�
 
 | 模块 | 范围 |
 |---|---|
-| [alerts](modules/alerts.md) | 事件、告警、事故与通知处置 |
-| [apm](modules/apm.md) | 遥测服务、策略与事件 |
+| [alerts](modules/alerts.md) | 事件接入、屏蔽与聚合、分派、事故、通知和来源关闭 |
+| [apm](modules/apm.md) | 遥测采集、服务目录、Trace 与拓扑、指标读源和策略评估 |
 | [cmdb](modules/cmdb.md) | 资产模型、实例关系、采集轮次、图写入与事件补偿 |
 | [job-mgmt](modules/job-mgmt.md) | 目标与凭据、脚本、Playbook、文件分发、取消与回调 |
-| [log](modules/log.md) | 日志采集、查询与策略 |
+| [log](modules/log.md) | 日志接入、字段提取与查询、策略扫描、通知和关闭 |
 | [mlops](modules/mlops.md) | 数据集、训练与模型服务 |
-| [monitor](modules/monitor.md) | 监控对象、指标与告警策略 |
+| [monitor](modules/monitor.md) | 监控实例与采集配置、指标授权、策略扫描和来源告警 |
 | [node-mgmt](modules/node-mgmt.md) | 控制器安装、节点身份与心跳、配置下发、节点退出与恢复 |
 | [operation-analysis](modules/operation-analysis.md) | 数据源、画布与报表 |
 | [opspilot](modules/opspilot.md) | 模型接入、智能体、知识库与记忆 |
@@ -23,7 +23,7 @@ ARD 按代码组织模块入口、数据流和依赖证据。当前代码、配�
 | [system-mgmt](modules/system-mgmt.md) | 登录、会话、角色、组织数据范围和网关身份 |
 | [rpc](modules/rpc.md) | 进程内调用、NATS 请求与响应、监听器和 JetStream |
 | [celery-runtime](modules/celery-runtime.md) | 周期调度、任务路由、队列归属与并发预算 |
-| [rum](modules/rum.md) | 真实用户监控、回放与告警 |
+| [rum](modules/rum.md) | 浏览器采集、会话与追踪、回放授权、告警和投递 |
 | [workflow](modules/workflow.md) | 工作流定义、执行及交付 |
 | [frontend](modules/frontend.md) | Web、移动端与嵌入式对话 |
 | [agents](modules/agents.md) | 采集、主机执行与安装 |

@@ -1,6 +1,6 @@
 # BK-Lite 总体架构
 
-平台基础、身份权限、RPC、Celery、CMDB、节点、作业和补丁管理按 `0d906e18` 核对。其他模块保留各自的分析基线。源码入口和直接静态依赖见[代码索引](code-index.md)。
+平台基础、资源与执行、观测数据与告警按 `0d906e18` 核对。其他模块保留各自的分析基线。源码入口和直接静态依赖见[代码索引](code-index.md)。
 
 ## 运行边界
 
@@ -57,9 +57,39 @@ flowchart TD
 | 脚本提交成功后在哪里看结果 | [作业执行记录](modules/job-mgmt.md#选择执行目标)保存目标快照。未结束时可查看实时输出，结束后按执行 ID 查询逐目标结果。 |
 | 补丁安装是否创建一条作业 | [补丁管理](modules/patch-mgmt.md#主机命令发往哪里)自行派发任务并调用执行器。按治理任务和主机明细追踪安装、重启及验证结果。 |
 
+## 观测数据与告警
+
+排查“看得到异常，为什么没有通知”时，分别查原始数据、来源告警、中心事件和逐渠道投递。四个来源各自保存告警和生命周期，系统管理按[渠道能力](../../server/apps/system_mgmt/nats/channels.py#L232)区分普通通知和事件副本。设计依据见 [ADR 0004](../adr/0004-apps-own-alert-lifecycles.md)。
+
+```mermaid
+flowchart TD
+    M["Monitor 指标"] --> P["各来源独立评估策略并保存告警"]
+    L["Log 日志"] --> P
+    A["APM 服务遥测"] --> P
+    R["RUM 浏览器事件"] --> P
+    P --> S["系统管理按配置投递"]
+    S -->|普通渠道| U["人员或外部系统"]
+    S -->|事件副本渠道| E["告警中心 Event"]
+    X["外部告警源"] -->|HTTP| E
+    E -->|通过屏蔽检查并命中策略| C["中心告警 Alert"]
+    C --> N["分派、动作和通知"]
+    C -->|人工关联| I["事故 Incident"]
+    C -.->|按需回写关闭| W["Monitor 或 Log 的来源告警"]
+```
+
+| 遇到的现象 | 从哪里查 |
+|---|---|
+| 主机已接入，看板却没有曲线 | [Monitor](modules/monitor.md#看板查询如何限定实例范围)区分已登记的实例、当前可查范围和实际指标样本。 |
+| 能搜到日志，策略却没有生成告警 | [Log](modules/log.md#策略如何计算指标和生成告警)对照采集配置、查询条件、策略扫描窗口和本地告警记录。 |
+| 服务可见，某段时间的性能指标却为空 | [APM](modules/apm.md#组织权限与查询来源)核对服务归属、查询的数据源和聚合窗口，再用 Trace 明细核实请求。 |
+| 会话里有请求，却不能跳转到 Trace | [RUM](modules/rum.md#会话和-trace-的关联)先核实浏览器采样和追踪头传播，再核对 APM 访问范围。回放有独立的采样和授权。 |
+| 中心已接收事件，用户仍未收到消息 | [Alerts](modules/alerts.md#通知结果动作与事故)先查是否建警及分派，再查逐渠道结果。通知父记录完成时，渠道可能仍在重试。 |
+
+中心关闭时，[回写任务](../../server/apps/alerts/service/source_close_hook.py#L23)只处理[符合条件的监控和日志事件](../../server/apps/alerts/service/source_targets.py#L25)。通过推送来源和 `external_id` 找到原告警。中心状态、来源状态和回写结果需要分别核对。
+
 ## 事实所有权
 
-CMDB 管理资产模型、实例和关系。NodeMgmt 维护节点与采集配置。JobMgmt 和 PatchMgmt 分别保存作业和补丁治理的执行结果。Monitor、Log、APM 分别管理观测配置与策略，Alerts 处理统一事件、告警与事故。SystemMgmt 管理身份和组织，OpsPilot 管理智能体及知识上下文，MLOps 管理模型训练与服务，OperationAnalysis 管理数据源、画布和报表。对应模型、入口和历史数据流见 [模块索引](README.md#模块)。
+CMDB 管理资产模型、实例和关系。NodeMgmt 维护节点与采集配置。JobMgmt 和 PatchMgmt 分别保存作业和补丁治理的执行结果。Monitor、Log、APM、RUM 各自管理观测配置、策略和来源告警，Alerts 处理统一事件、告警与事故。SystemMgmt 管理身份和组织，OpsPilot 管理智能体及知识上下文，MLOps 管理模型训练与服务，OperationAnalysis 管理数据源、画布和报表。对应模型、入口和历史数据流见 [模块索引](README.md#模块)。
 
 `base` 提供 Django 用户模型，`core` 装配请求身份，`system_mgmt` 管理账号、组织与授权，`console_mgmt` 保存偏好。RPC 客户端、NATS 监听器和 Celery 工作进程负责调用或执行，业务数据归属仍由各模块的实现决定。
 

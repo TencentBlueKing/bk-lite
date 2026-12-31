@@ -1,19 +1,78 @@
-# Log 模块架构与代码结构分析
+# 日志采集、检索与策略告警
 
-## 当前代码入口
+代码基线 `0d906e18`。Log 保存采集实例、分组规则、提取器和日志策略。节点的采集配置由 [NodeMgmt](node-mgmt.md#心跳如何交付配置和动作) 交付。中心 Vector 将日志写入 VictoriaLogs。检索和策略扫描都从 VictoriaLogs 读取，告警、事件及其样本另由 Log 管理。
 
-本页覆盖日志采集、查询与策略。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+```mermaid
+flowchart TD
+    I["采集实例与插件模板"] --> N["节点管理保存配置"]
+    N --> S["Sidecar 取配置，启动采集器"]
+    S --> B["Server NATS 的 vector 主题"]
+    X["日志提取规则"] --> P["编译并发布配置快照"]
+    P -->|HTTP 轮询| V["中心 Vector"]
+    B --> V
+    V --> T["归一化时间和正文，按序提取"]
+    T --> L["VictoriaLogs"]
+    L --> Q["按授权日志分组返回检索结果"]
+    L --> A["按策略窗口查关键词或聚合值"]
+    A --> E["Log 告警和事件"]
+    E --> M["对象存储中的样本与快照"]
+    E -->|选择普通渠道| H["人员通知"]
+    E -->|选择告警中心渠道| C["Alerts 事件副本"]
+```
 
-- [server/apps/log/urls.py](../../../server/apps/log/urls.py)。
-- [server/apps/log/models](../../../server/apps/log/models)。
-- [server/apps/log/tasks](../../../server/apps/log/tasks)。
-- [server/apps/log/nats](../../../server/apps/log/nats)。
+图中以节点上的 Vector 文件采集为例。节点采集配置和中心提取配置由不同进程获取，分别有自己的生效时间。
+
+## 采集实例与节点配置
+
+[批量创建](../../../server/apps/log/services/collect_type.py#L38)要求每个新实例只绑定一个节点。Log 在事务中写入 `CollectInstance` 和组织关联。[插件控制器](../../../server/apps/log/utils/plugin_controller.py#L170)按节点平台和采集类型渲染模板，保存 `CollectConfig`，通过 `batch_create_configs_and_child_configs` 交给[节点管理](../../../server/apps/node_mgmt/nats/node.py#L496)。两端用同一配置 ID 对照。走远程 RPC 时，本地事务回滚无法撤销远端已经提交的配置。
+
+[文件采集模板](../../../server/apps/log/support-files/plugins/Vector/file/file.child.toml.j2#L62)给事件写入 `instance_id`、`config_id` 和主机信息，再发往 `vector` 主题。[采集状态](../../../server/apps/log/services/collect_instance_status.py#L59)分别报告配置发布时间、采集器进程和最近一条日志。配置时间来自节点管理，最后入库时间取自日志存储。
+
+- [Kubernetes 采集](../../../server/apps/log/services/k8s_collect.py#L379)按集群实例和云区域签发安装令牌，生成经渲染接口取配置的安装命令。节点配置和进程状态两项不适用。
+- `syslog` 和 `snmp_trap` 被动接收日志，不为每台发送方创建采集实例。[Syslog 设备发现](../../../server/apps/log/services/syslog_source_device.py#L66)按云区域查询日志，以云区域、源 IP、主机名标识设备，按最近收到时间判断活跃状态。
+
+## 中心提取器与写入格式
+
+[提取器](../../../server/apps/log/models/extractor.py#L6)通常绑定实例。`syslog` 和 `snmp_trap` 的规则按类型全局匹配，[权限检查](../../../server/apps/log/views/extractor.py#L41)分别使用实例权限和集成配置权限。编译器按作用范围、`sort_order` 和主键排序，把字段存在性、条件和提取操作编成 Vector 的 VRL。
+
+1. 规则变更时，[发布服务](../../../server/apps/log/services/log_extractor/publication.py#L70)递增全局 `desired_generation`，事务提交后入队。任务在编译前和写回前核对代次，过期任务退出。入队或生成失败时标记失败，[保留上次可用快照](../../../server/apps/log/tests/test_log_extractor_publication_service.py#L53)。
+2. [中心 Vector 的 HTTP 配置](../../../deploy/system-vector/bootstrap.yaml)每 30 秒轮询一次。[配置接口](../../../server/apps/log/views/system_vector.py#L11)验证部署令牌，返回完整 YAML、校验和及代次。鉴权失败返回 401，没有已发布快照返回 503。`published_generation` 只表明 Server 已提供该版本。
+3. [中心配置](../../../server/apps/log/services/log_extractor/compiler.py#L276)从 NATS 读取事件，先[规范时间和正文](../../../server/apps/log/services/log_event_contract.py#L23)，再执行提取。中心收到事件的时间写入 `timestamp`，作为 VictoriaLogs 的 `_time`。上游原值可保留为 `collect_timestamp`，已有采集时间不覆盖。写入 `/insert/jsonline` 前把 `message` 移到 `_msg`，查询结果再转回 `message`。
+
+## 日志分组如何限制查询
+
+| 入口 | 服务端的范围和结果 |
+|---|---|
+| 控制台 | 查询视图先校验时间窗口，再按[当前组织和分组权限](../../../server/apps/log/services/access_scope.py#L103)解析分组。普通搜索未指定分组时取全部可见分组。无可见分组或请求包含越权分组时返回 403。[超级管理员也受当前组织限制](../../../server/apps/log/tests/test_current_team_data_scope.py#L125)。实时跟踪须显式指定分组，按同一权限检查后打开 SSE 流。 |
+| 内部 RPC | [`log_search` 和 `log_hits`](../../../server/apps/log/nats/log.py#L113)从用户、域和当前组织重建范围。缺失身份或无可见分组时使用拒绝所有结果的查询。 |
+| 对外网关 | [日志检索](../../../server/apps/log/openapi_service.py#L53)校验单个分组的组织归属，窗口最多一小时。明细分页游标绑定调用者、授权组织、分组规则和查询参数。按 `distinct_by` [去重](../../../server/apps/log/openapi_service.py#L110)时不接受游标，最多扫描 10,000 行。用 `aggregation.complete` 判断是否覆盖完整窗口。 |
+
+[分组查询构造器](../../../server/apps/log/utils/log_group.py#L237)将有效组条件用 OR 连接，再与用户过滤条件用 AND 连接，放在 LogsQL 聚合之前。包含已授权的 `default` 组或只有空规则时，保留原查询。没有有效组对象时使用拒绝所有结果的查询。
+
+检索服务调用名为 `VictoriaMetricsAPI` 的[日志客户端](../../../server/apps/log/utils/query_log.py#L207)，实际请求 VictoriaLogs 的 `/select/logsql` 接口。普通查询默认取最近 15 分钟。扫描超时映射为 504，存储拒绝时间范围映射为 400。磁盘用量单独从 `/metrics` 读取，按 [`storage` 与 `indexdb` 的字节数之和](../../../server/apps/log/tests/test_victoriametrics_api_pure.py#L290)统计。
+
+## 策略如何计算指标和生成告警
+
+[策略视图](../../../server/apps/log/views/policy.py#L532)按 `schedule` 维护 Beat 任务。`period` 决定检测窗口宽度。[扫描任务](../../../server/apps/log/tasks/policy.py#L40)按策略 ID 排他运行，扣除入库延迟后逐窗补算。单次最多推进 [10 个周期且不超过 24 小时](../../../server/apps/log/constants/alert_policy.py#L8)。每个成功窗口推进 `last_run_time`，[中途失败后从上个成功游标继续](../../../server/apps/log/tests/test_tasks_policy.py#L286)。
+
+[扫描器](../../../server/apps/log/tasks/services/policy_scan.py#L671)用策略保存的 `log_groups` 和可选采集类型构造查询。这里没有交互请求的分组授权步骤。分组拼接抛出异常时，扫描器记录警告，去掉分组限制重建查询，仍保留采集类型条件。此时扫描范围可能扩大。
+
+关键词策略统计匹配数并取样。聚合策略把[计数、均值、分位数等条件](../../../server/apps/log/services/policy_condition.py#L174)编成 LogsQL `stats`，再按分组和阈值判断级别。只有配置 `recover_after` 的聚合策略[按连续未命中自动恢复](../../../server/apps/log/tasks/services/policy_scan.py#L2171)。前置条件不满足算未命中，查询失败或对照不可用时[冻结恢复计数](../../../server/apps/log/tests/test_policy_scan_db.py#L2128)。
+
+事件 ID由策略、执行标识和来源决定，重试同一游标可复用事件。[日志告警列表](../../../server/apps/log/views/policy.py#L130)按创建时的组织快照过滤，普通用户还要检查策略权限。`EventRawData` 和 `AlertSnapshot` 通过 [`S3JSONField`](../../../server/apps/log/models/policy.py#L128)保存样本和历史。原始数据随事件保存，[快照在主事务后更新](../../../server/apps/log/tasks/services/policy_scan.py#L1783)，此时失败会报错，已提交的告警和事件仍保留。
+
+## 哪些告警进入 Alerts
+
+开启通知后，普通渠道发送消息。只有 [NATS 方法为 `receive_alert_events` 的渠道](../../../server/apps/log/services/alert_lifecycle_notify.py#L36)向[告警中心](alerts.md)发送生命周期副本。Log 通过系统管理以 `lite-log` 身份投递，创建、关闭和恢复事件用[同一个日志告警 ID](../../../server/apps/log/tests/test_alert_lifecycle_notify.py#L147)作为 `external_id`，无需指定收件人。
+
+[补偿任务](../../../server/apps/log/tasks/policy.py#L161)按 [Beat 配置](../../../server/apps/log/config.py#L5)每五分钟重查近期未送达的通知。产生事件受策略启用状态和重试次数限制。告警中心的关闭与恢复副本按告警终态和 `notice` 重投，策略停用后仍可补发。反向的[中心关闭请求](../../../server/apps/log/services/alert_center_writeback.py#L48)只锁定 `new` 告警，记录关闭事件并设 `notice=true`，避免再投回中心。[重复关闭不新增事件](../../../server/apps/log/tests/test_nats_alert_center_writeback.py#L45)。
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+以下保留原分析日期、代码行号和图件。图中现状对应当时的代码，演进建议与待验收事项仍需单独核对。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/log/`，以及直接相连的 HTTP/NATS、Celery/Beat、NodeMgmt、VictoriaLogs、中心 Vector、MinIO、SystemMgmt 与 Alerts 边界。
@@ -295,3 +354,5 @@ HTTP、NATS、Beat 和管理命令只做 Adapter；查询字段映射、范围�
 10. generation 的 `published`、`fetched`、`effective` 必须区分，不能把“生成成功”描述为“已全量生效”；
 11. 大对象使用不可变引用，当前 Snapshot/汇总是可重建读模型；
 12. 新增 HTTP、NATS、Beat 或管理命令入口时复用应用用例，不复制权限、范围、查询拼装和生命周期规则。
+
+</details>

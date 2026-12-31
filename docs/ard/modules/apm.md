@@ -1,20 +1,76 @@
-# APM 模块架构与代码结构分析
+# 应用性能监控、服务拓扑与策略告警
 
-## 当前代码入口
+代码基线 `0d906e18`。应用探针把 Trace 交给区域采集器。Django 的 [APM 接口](../../../server/apps/apm/urls.py)管理应用和组织授权，从追踪库读取已上报的服务与实例，再据此限定查询范围。能在追踪库找到 Span，不代表该服务已经进入用户可见的目录。
 
-本页覆盖遥测服务、策略与事件。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+```mermaid
+flowchart TD
+    P["应用探针"] -->|OTLP| R["受信区域采集器"]
+    R --> J["NATS JetStream 区域主题"]
+    J --> S["中心采集器"]
+    S --> T["VictoriaTraces"]
+    J -->|可选聚合消费者| M["独立 VictoriaMetrics"]
+    T --> C["目录对账"]
+    C --> D["应用、服务、实例与组织归属"]
+    D --> Q["按组织查询 Trace、拓扑与指标"]
+    T --> Q
+    M -->|入口 RED 与可用性 SLO| Q
+    T --> E["按策略与服务评估"]
+    D --> E
+    E --> A["APM 告警与事件"]
+    A --> F["事件快照和指标序列"]
+    A --> N["通知投递箱"]
+    N --> Y["系统管理"]
+    Y -->|选配事件副本| H["告警中心"]
+```
 
-- [server/apps/apm/urls.py](../../../server/apps/apm/urls.py)。
-- [server/apps/apm/models](../../../server/apps/apm/models)。
-- [server/apps/apm/tasks.py](../../../server/apps/apm/tasks.py)。
+## 从探针到服务目录
 
-专题见[遥测存储与控制面](apm-telemetry.md)。
+1. [接入配置接口](../../../server/apps/apm/views/control_plane.py#L393)检查当前组织可见的应用，向节点管理查询云区域接入地址。生成片段使用 OTLP/HTTP 4318，依赖[受信区域网络](../../adr/0008-apm-trusted-regional-ingress.md)。`service.namespace` 标识应用归属，不能认证上报者。浏览器公网接入另走 RUM。
+2. [区域采集器](../../../deploy/apm/otel/regional.yaml#L42)用 `trace_guard` 清除敏感属性和客户端提交的 `bk.*`，写入部署配置的云区域 ID。批次经持久化队列发布到 `apm.traces.<region>`。
+3. [中心采集器](../../../deploy/apm/otel/system.yaml#L29)将消息直接导出到 VictoriaTraces。[接收器](../../../deploy/apm/collector/receiver/natsjetstreamreceiver/receiver.go#L128)在下游处理成功后确认消息。下游报错时延迟重投，非法传输消息终止投递。可选的[聚合采集器](../../../deploy/apm/otel/aggregate.yaml#L139)独立消费同一批主题，将入口计数和延迟直方图写入 VictoriaMetrics。
+4. [Beat](../../../server/apps/apm/config.py) 每分钟安排目录对账。[对账器](../../../server/apps/apm/services/reconciler.py#L61)默认读取近 20 分钟的实例活动，按身份保留最近一次观测。[目录服务](../../../server/apps/apm/services/catalog.py#L123)用规范化的 namespace 匹配已有应用的 `application_id`。空值或未知值不会创建应用或服务。
+5. 服务由 namespace 和服务名标识，实例再加 `service.instance.id`。缺少实例 ID 时只更新服务目录。新服务和新实例初始使用应用组织。实例组织可单独调整。
+
+## 组织权限与查询来源
+
+[当前组织](../../../server/apps/apm/services/access.py#L11)决定普通查询可见的范围。具有特权的用户也按选中的组织查询。未分配组织的目录项有单独的访问检查。
+
+| 查询 | 数据来源与授权 |
+|---|---|
+| Trace 与 Span | [Trace 接口](../../../server/apps/apm/views/traces.py#L54)要求 `traces-View`。搜索结果先过滤可见项，再生成分页游标。[详情读取](../../../server/apps/apm/adapters/victoriatraces.py#L680)先取调用结构，再取 Span 属性。[权限解析器](../../../server/apps/apm/services/trace_access.py#L115)逐个过滤 Span。有实例 ID 时按实例组织授权，缺少实例身份时按服务组织授权。无可见内容与 Trace 不存在均返回 404。 |
+| 入口 RED | 吞吐量、错误率与延迟由 [RED 路由](../../../server/apps/apm/adapters/aggregate_red.py#L902)选择数据源。聚合库可用、已记录起点且窗口开始时间不早于该起点时可读聚合库。按版本或实例钻取、慢请求及 Apdex 读 VictoriaTraces。 |
+| 服务等级目标 | [可用性 SLO](../../../server/apps/apm/adapters/aggregate_red.py#L929)可走聚合库。延迟 SLO 或聚合未覆盖的窗口受追踪库保留期和查询容量限制。已经选择聚合库后，查询失败不会自动改扫明细。 |
+| 服务拓扑 | [拓扑接口](../../../server/apps/apm/views/topology.py#L61)要求 `services-View`，按当前组织选取未归档服务和环境，时间窗最多 7 天。[拓扑服务](../../../server/apps/apm/services/topology.py#L371)用同一批 Trace 样本中的父子 Span 形成跨服务调用边，计算调用量、错误和时延。`truncated` 标明目标或样本被截断。 |
+
+开启 `include_inferred` 后，可见调用方的 Client 或 Producer Span 若没有跨服务子 Span，拓扑服务可据属性[推断数据库、消息系统等下游](../../design/product-decisions/apm-inferred-downstream.md)。推断结果只存在于本次拓扑查询，不创建目录项，也不能直接绑定策略。
+
+[遥测存储与控制面专题](apm-telemetry.md)记录早期组件和接口基线。当前代码已实现上述按窗口选择数据源的逻辑。[数据面部署约定](../../design/product-decisions/apm-data-plane.md)将 `deploy/apm` 用作契约与本地验证，具体环境是否启用聚合库需另查运行配置。
+
+## 策略评估与告警归属
+
+- [调度任务](../../../server/apps/apm/tasks.py#L74)每分钟按评估间隔筛选启用策略，按策略和服务拆分 Celery 任务。[范围展开](../../../server/apps/apm/services/policies.py#L120)对多服务及应用策略检查服务组织与已配置的策略组织有无交集。单服务策略不做这项交集检查。
+- 策略任务从 VictoriaTraces 取数。[每个目标](../../../server/apps/apm/services/policies.py#L2214)由服务、端点、版本、实例或依赖等维度区分。查询后在事务中锁定策略和目标状态，复核启用状态、更新时间与评估游标，丢弃重复或过时的评估结果。
+- [状态推进](../../../server/apps/apm/services/policies.py#L2289)根据命中与恢复条件触发、升级或恢复告警。基线缺失、样本不足时保持原状态。`NO_DATA` 清空连续命中和恢复次数，单独累计无数据次数。
+- [事件写入](../../../server/apps/apm/services/policies.py#L2401)从策略取得组织。告警已有的非空组织快照随生命周期保留，事件各自保存创建时的组织。[告警查询](../../../server/apps/apm/services/alerts.py#L30)按快照过滤，认领、分派与关闭由 APM 处理。完整规则见[告警产品决策](../../design/product-decisions/apm-alerting.md)。
+
+## 事件证据与通知分开保存
+
+[事件快照](../../../server/apps/apm/services/snapshots.py#L107)在业务库保留评估条件、阈值与检索上下文，暂存待上传的指标序列。周期任务将序列写入 [`apm-alert-snapshots` 桶](../../../server/apps/apm/models/control_plane.py#L670)。上传失败保留告警、事件和待重试序列。告警生命周期的趋势点另行记录，见[快照存储决策](../../adr/0009-apm-event-snapshots-split-semantic-index-and-series-payload.md)。
+
+[投递箱](../../../server/apps/apm/services/policies.py#L2562)按事件和渠道建记录，定时领取到期项。[通知适配器](../../../server/apps/apm/adapters/notifications.py#L16)以 `lite-apm` 身份调用系统管理。只有 [`alert_event_copy` 渠道](../../../server/apps/system_mgmt/nats/channels.py#L573)生成发往告警中心的事件副本。副本的处置结果不回写 APM。
+
+## 可核验用例
+
+- [采集配置](../../../server/apps/apm/tests/test_data_plane_config.py)和[接入对账](../../../server/apps/apm/tests/test_ingest_chain.py)检查队列、确认时点、已知和未知应用的目录结果。
+- [跨组织查询](../../../server/apps/apm/tests/test_trace_api.py)、[追踪库适配](../../../server/apps/apm/tests/test_victoriatraces_adapter.py)、[聚合读源](../../../server/apps/apm/tests/test_aggregate_red.py)和[拓扑样本](../../../server/apps/apm/tests/test_topology_service.py)覆盖过滤、去重、故障降级与推断节点。
+- [调度](../../../server/apps/apm/tests/test_runtime_policy_tasks.py)、[事件证据](../../../server/apps/apm/tests/test_policy_snapshot_lifecycle_service.py)和[告警处置](../../../server/apps/apm/tests/test_alert_handlers.py)覆盖策略派发、上传失败和处理人变更。
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+以下保留原分析日期、代码行号和图件。图中现状对应当时的代码，演进建议与待验收事项仍需单独核对。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/apm/`，以及直接相连的 OpenTelemetry、NATS JetStream、VictoriaTraces、MinIO、SystemMgmt、Alerts 和 Celery/Beat 边界。
@@ -233,3 +289,5 @@ authorized scope → query plan + cost → run/work-item token → facts/effect 
 6. **时间窗必须诚实。** 请求 7d、实际查 24h 时，API 和 UI 必须显式展示 effective window；禁止静默回退。
 7. **快照必须有容量和重建策略。** JSON/S3 对象先定义最大点数、保留期、分页和重建来源，再允许持续 append。
 8. **保留现有 Port、TargetState、EventSnapshot、Outbox 和健康探测。** 优化应深化这些正确边界，不要把协议重新散回 View、task 和 serializer。
+
+</details>
