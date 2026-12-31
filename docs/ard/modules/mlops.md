@@ -1,19 +1,79 @@
-# MLOps 模块架构与代码结构分析
+# MLOps 的数据集发布、训练与模型服务
 
-## 当前代码入口
+代码基线 `0d906e18`。Server 管理数据集版本、训练任务和模型服务。MinIO 保存训练文件及配置，MLflow 保存实验运行记录和注册模型版本。[Webhookd](agents.md) 负责创建或停止运行环境。容器里的训练逻辑和推理接口见[算法服务](algorithms.md)。
 
-本页覆盖数据集、训练与模型服务。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+```mermaid
+flowchart TD
+    D["数据集下的训练、验证和测试文件"] --> R["创建 DatasetRelease"]
+    R --> P["Celery 打包并上传 MinIO"]
+    P --> J["TrainJob 引用数据集版本"]
+    J --> H["Server 认领任务，请求 Webhookd"]
+    H --> T["训练容器读取数据和配置"]
+    T --> M["MLflow 实验与模型版本"]
+    H --> Q["Celery 轮询实验"]
+    M --> Q
+    Q --> F["回写 TrainJob 状态"]
+    J --> S["Serving 选择任务和模型版本"]
+    M --> S
+    S --> W["Webhookd 启动模型服务"]
+    W --> C["Server 保存 container_info"]
+    C --> U["预测入口定位服务并请求 predict"]
+```
 
-- [server/apps/mlops/urls.py](../../../server/apps/mlops/urls.py)。
-- [server/apps/mlops/models](../../../server/apps/mlops/models)。
-- [server/apps/mlops/tasks](../../../server/apps/mlops/tasks)。
-- [server/apps/mlops/nats_api.py](../../../server/apps/mlops/nats_api.py)。
+图中以选择已有文件发布、再部署自训模型为例。发布任务完成、训练完成和模型可用各有独立的判断依据。
+
+## 记录和组织归属
+
+[路由](../../../server/apps/mlops/urls.py#L55)按异常检测、时序预测、文本分类、图像分类、目标检测和日志聚类注册资源。各类算法共用抽象模型，具体模型分别声明外键和专用字段。
+
+| 记录 | 标识与归属 |
+|---|---|
+| `Dataset`、`TrainData`、`DatasetRelease` | 以[时序预测](../../../server/apps/mlops/models/timeseries_predict.py#L12)为例，文件和发布版本属于数据集，版本号在数据集内唯一。普通用户按[父数据集的组织](../../../server/apps/mlops/utils/group_scope.py#L85)查询子记录。 |
+| `TrainJob` | `dataset_version` 引用发布记录。`hyperopt_config` 存工作参数。[配置同步](../../../server/apps/mlops/models/mixins.py#L211)生成包含模型标识、MLflow 配置及评估次数的 JSON，上传至 MinIO 后更新 `config_url`。 |
+| `Serving` | 引用训练任务，单独保存 `model_version`、指定端口和 `container_info`。服务可选择该任务下的不同模型版本，模型版本号与数据集版本号独立。 |
+
+普通用户访问[根资源](../../../server/apps/mlops/views/base.py#L62)时按当前组织和权限过滤。[写入校验](../../../server/apps/mlops/serializers/scope.py#L32)要求非内置训练任务与数据集、模型服务与训练任务的组织集合相符。启动训练时还会复核已保存的关联，防止使用归属已经变化的数据集。
+
+## 数据集版本如何发布
+
+[发布入口](../../../server/apps/mlops/serializers/dataset_release.py#L65)逐一确认三个文件属于指定数据集，创建 `pending` 版本或复用同版本的失败记录，再提交 Celery 任务。入队异常时[将该版本标成失败](../../../server/apps/mlops/tests/test_release_dispatch.py#L54)。直接上传发布包另走 `_create_uploaded` 分支。
+
+[文本和 CSV 发布任务](../../../server/apps/mlops/tasks/base.py#L924)读取文件、统计样本、生成归档并上传。图像任务先按[解压预算](../../../server/apps/mlops/tasks/image_publication.py#L37)处理各份 ZIP。任务成功后把对象路径、大小和元数据写回版本，状态变为 `published`。训练时用这个归档，后续改动源文件不会重新打包该版本。
+
+[重复领取](../../../server/apps/mlops/tasks/base.py#L111)取决于 `MLOPS_DATASET_RELEASE_EXECUTION_MODE`。默认 `shadow` 模式遇到 `processing` 会记录警告，仍允许领取。`enforce` 模式用 `DatasetReleaseExecution` 保存执行令牌和租约。有效期内其他工作进程等候，租约过期后可接管。[旧执行者不能再写成功或失败](../../../server/apps/mlops/tests/test_dataset_release_execution_service.py#L117)。
+
+## 谁启动训练，谁确认结果
+
+1. [训练视图](../../../server/apps/mlops/views/training.py#L72)检查数据集归档和配置文件，按算法选择[启用的镜像配置](../../../server/apps/mlops/services/algorithm_config_service.py#L32)，缺失时尝试类型默认镜像。任务、实验与注册模型使用同一套[命名规则](../../../server/apps/mlops/utils/mlflow_service.py#L30)，由类型前缀、算法名和训练任务 ID 组成。
+2. 视图先查已有运行次数，再[锁定训练记录](../../../server/apps/mlops/views/base.py#L221)，将尚未运行的任务改成 `running`。未取得执行权的请求[不会操作容器](../../../server/apps/mlops/tests/test_training_workflow.py#L59)。取得执行权后，视图尝试停止同名旧容器，调用 `WebhookClient.train`。运行时配置决定请求 Docker 还是 Kubernetes 脚本，默认 Docker。
+3. 启动请求返回后，视图把任务 ID、前缀和预期运行数交给 [`poll_train_job_status`](../../../server/apps/mlops/tasks/poll_train_job_status.py#L45)。预期数通常为原运行数加一，达标后取最新运行。启动前计数失败时传 0，轮询只看最新一条。这里没有为本次启动绑定固定的 `run_id`。
+4. 状态映射把 `FINISHED` 转为 `completed`，把 `FAILED` 和 `KILLED` 转为 `failed`。轮询只更新仍为 `running` 的任务。人工停止成功后[状态回到待训练](../../../server/apps/mlops/views/training.py#L140)。
+
+启动或安排轮询失败时，视图[尝试恢复原状态](../../../server/apps/mlops/tests/test_training_workflow.py#L70)。若容器已启动而轮询入队失败，状态恢复后容器仍可能运行。轮询期间连续出错或重试耗尽时，[工作进程向 Webhookd 核实容器状态](../../../server/apps/mlops/tasks/poll_train_job_status.py#L283)。[核实分支](../../../server/apps/mlops/tasks/poll_train_job_status.py#L344)遇到 `success` 且状态不是 `running`，或 `error` 且消息包含 `not found` 时标记失败。前者包括 [Kubernetes 等待创建 Pod 的 `pending`](../../../agents/webhookd/mlops/kubernetes/status.sh#L176)。运行中或其余无法确认的情况延后查询。
+
+查询某次运行的指标、参数或下载模型时，Server 先校验[训练任务访问权](../../../server/apps/mlops/views/training.py#L196)，再确认 [`run_id` 属于对应实验](../../../server/apps/mlops/views/base.py#L128)。[未获授权的请求在访问 MLflow 前返回](../../../server/apps/mlops/tests/test_run_scoped_authorization.py#L94)。
+
+## 模型服务与预测
+
+[模型解析](../../../server/apps/mlops/utils/mlflow_service.py#L281)将指定版本拼成 `models:/名称/版本`。选择 `latest` 时，先查询注册模型的最高版本号。Server 以服务 ID 构造容器名，向 Webhookd 提交模型 URI、镜像和端口。
+
+- 文本分类、异常检测和日志聚类共用[服务视图](../../../server/apps/mlops/views/model_serving.py#L81)。它先创建记录再尝试启动。[启动失败仍保留服务记录](../../../server/apps/mlops/tests/test_views_actions_param.py#L1158)。运行中变更模型会触发重启。[列表和详情](../../../server/apps/mlops/views/serving.py#L50)向 Webhookd 刷新 `container_info`。查询异常只影响本次响应。
+- [图像服务](../../../server/apps/mlops/views/image_serving.py#L227)在更新时登记操作令牌，重启失败会尝试恢复旧运行环境。[时序服务](../../../server/apps/mlops/views/timeseries_predict.py#L350)用代次和查询令牌标识状态查询，只在旧快照仍匹配时回写结果。
+- [普通预测地址](../../../server/apps/mlops/predict_url_builder.py#L22)要求 `container_info.port` 存在。Docker 走容器名，Kubernetes 走集群服务名，二者都请求内部端口 3000 的 `/predict`。内置时序和日志聚类服务使用[预置地址](../../../server/apps/mlops/services/builtin_timeseries.py#L36)。[批量预测](../../../server/apps/mlops/views/prediction.py#L14)校验输入数量，状态映射保留上游 400、413 和 422，其余上游 HTTP 错误映射为 500。
+- [NATS 预测入口](../../../server/apps/mlops/nats_api.py#L257)提供时序预测和日志聚类。Server 通过用户名和域重新加载启用的用户，普通用户还需通过功能、组织和服务归属检查，然后复用本域预测函数。[跨组织请求在调用预测前被拒绝](../../../server/apps/mlops/tests/test_nats_timeseries_predict.py#L197)。
+
+## 删除与补偿
+
+[直接删除](../../../server/apps/mlops/views/base.py#L189)先清理模型服务的运行环境，删除训练任务时逐个清理关联服务。容器已不存在可继续，其他清理错误会阻止删除数据库记录。[删除信号](../../../server/apps/mlops/signals/base.py#L116)另为发布包、配置和 MLflow 资源登记清理记录，事务提交后调度。
+
+[Beat](../../../server/apps/mlops/config.py#L3)每分钟分别扫描外部资源清理记录和时序服务遗留容器。[外部资源清理](../../../server/apps/mlops/services/external_resource_cleanup.py#L204)按领取令牌执行，失败时延后重试，[第十次失败后保留记录并停止自动重试](../../../server/apps/mlops/tests/test_external_resource_cleanup_service.py#L89)。训练数据文件还受[共享引用检查](../../../server/apps/mlops/services/train_data_file_cleanup.py#L120)保护，同一存储空间内其他训练数据仍引用旧路径时保留对象。
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+以下保留原分析日期、代码行号和图件。图中现状对应当时的代码，演进建议与待验收事项仍需单独核对。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/mlops/`，以及直接相连的 MinIO、MLflow、Webhookd、训练/Serving 容器与 Celery 边界。
@@ -238,3 +298,5 @@ HTTP/NATS Adapter
 10. **所有批量/列表/推理接口都有四类上限。** item count、bytes、deadline、concurrency；临时盘再单独设 quota。
 11. **MLflow 查询必须按确定 run id 和服务端分页。** 不允许为状态检查加载完整 experiment DataFrame。
 12. **保留现有可靠性基础。** Scope 校验、流式 I/O、引用 guard、状态 CAS、TimeSeries generation/token/cleanup intent 都应迁移进共享协议。
+
+</details>

@@ -1,19 +1,79 @@
-# Monitor 模块架构与代码结构分析（示例）
+# Monitor 监控接入、指标查询与策略告警
 
-## 当前代码入口
+代码基线 `0d906e18`。Monitor 管理监控对象、实例和采集配置的关联，从 VictoriaMetrics 读取指标。策略产生的事件和告警保存在 Monitor。用户选择告警中心渠道后，Alerts 接收事件副本，用于跨来源聚合和处置。生命周期归属见 [ADR 0004](../../adr/0004-apps-own-alert-lifecycles.md)。
 
-本页覆盖监控对象、指标与告警策略。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+## 一台主机接入后，指标如何进入看板和策略
 
-- [server/apps/monitor/urls.py](../../../server/apps/monitor/urls.py)。
-- [server/apps/monitor/models](../../../server/apps/monitor/models)。
-- [server/apps/monitor/tasks](../../../server/apps/monitor/tasks)。
-- [server/apps/monitor/nats](../../../server/apps/monitor/nats)。
+下图以通过 NATS 上报的 Telegraf 为例。接入接口返回实例 ID 时，节点可能尚未领取配置。
+
+```mermaid
+flowchart TD
+    A["Web 提交监控对象、插件、实例和节点"] --> B["Monitor 核对组织和节点权限"]
+    B --> C["保存实例、组织关系和采集配置关联"]
+    C --> D["同进程调用 NodeMgmt 写配置"]
+    D --> E["Sidecar 领取配置，Telegraf 采集"]
+    E --> F["NATS 的 metrics.* 主题"]
+    F --> G["Fusion Collector 写入 VictoriaMetrics"]
+    G --> H["按对象默认指标发现实例"]
+    G --> I["看板读取已授权实例的指标"]
+    P["Beat 调度策略"] --> J["分窗口检测阈值和无数据"]
+    G --> J
+    J --> K["Monitor 保存告警和生命周期事件"]
+    K --> L["事务提交后按渠道通知"]
+    L -->|告警事件副本| M["Alerts 接收和聚合"]
+```
+
+| 数据 | 标识与归属 | 证据 |
+|---|---|---|
+| 监控对象与实例 | `MonitorObject` 定义基础或派生对象、父对象、默认指标和组成实例身份的标签。实例以字符串 `MonitorInstance.id` 为全局主键，`node_id` 和 `cmdb_id` 分别关联节点与资产。一个实例可属于多个组织。 | [对象和实例](../../../server/apps/monitor/models/monitor_object.py#L62) |
+| 插件与指标 | 插件提供采集配置模板。`Metric` 关联对象和可选插件，保存查询模板、单位、维度和实例标签键。 | [指标定义](../../../server/apps/monitor/models/monitor_metrics.py#L23) |
+| 采集配置 | `CollectConfig.id` 对应节点管理的配置 ID。Monitor 记录实例、插件、父子配置类型和渲染指纹，节点管理保存配置正文与节点关联。 | [配置关联](../../../server/apps/monitor/models/collect_config.py#L9) |
+
+1. Web 接入调用 [`batch_setting_node_child_config`](../../../server/apps/monitor/views/node_mgmt.py#L76)。[接入服务](../../../server/apps/monitor/services/node_mgmt.py#L202)向节点管理核对授权节点。显式指定的组织必须全部在当前授权范围内。未指定时合并各节点在授权范围内的组织。
+2. [实例创建事务](../../../server/apps/monitor/services/node_mgmt.py#L1209)新建或复用实例。[插件控制器](../../../server/apps/monitor/utils/plugin_controller.py#L825)批量保存配置关联，并通过 `NodeMgmt(is_local_client=True)` 写入新配置。这样可避免另一条数据库连接等待外层事务持有的节点锁。退出事务后，服务再应用策略组并按需安排子实例发现。
+3. [Sidecar 心跳](../../../server/apps/node_mgmt/services/sidecar.py#L962)返回可领取的采集器和配置 ID。[Telegraf 节点模板](../../../server/apps/node_mgmt/support-files/collectors/Telegraf.json#L15)向 `metrics.${node.ip_filter}` 发布数据。[Fusion Collector](../../../agents/fusion-collector/telegraf/telegraf.conf#L20)按 Influx 格式消费 `metrics.*`，通过 InfluxDB 输出写入 `METRIC_OUTPUT_URL`，默认指向 VictoriaMetrics。
+
+## 自动发现如何区分失联和查询失败
+
+[每十分钟](../../../server/apps/monitor/config.py#L12)，同步任务先发现实例，再更新组织分组。[发现服务](../../../server/apps/monitor/tasks/services/sync_instance.py#L78)按对象执行 `default_metric`，用结果标签识别实例。派生实例还需匹配活跃父实例。某个对象查询抛错时，本轮跳过该对象，保留已有实例。
+
+[全量同步](../../../server/apps/monitor/services/auto_discovery_lifecycle.py#L60)只更新查询成功的对象下的自动发现实例。未出现的实例置为不活跃，重新出现时清零缺失时长。默认保留失联实例。启用超时清理后，累计确认缺失达到阈值才[删除配置、关闭活动告警并物理删除实例](../../../server/apps/monitor/services/monitor_instance_removal.py#L131)。[查询失败回归](../../../server/apps/monitor/tests/test_sync_instance_service.py#L166)覆盖缺失时长不推进的情形。
+
+## 看板查询如何限定实例范围
+
+1. Web 看板调用 `query_by_metric_range` 或 `query_by_metric`。[受控查询](../../../server/apps/monitor/services/authorized_metric_query.py#L535)要求用户和当前组织，拒绝原始 `query`，且 `metric_id` 和 `capability_id` 必须二选一。
+2. [实例授权](../../../server/apps/monitor/services/authorized_metric_query.py#L473)按监控对象、组织与实例权限核对普通用户请求，排除已删除实例。[任一实例越权](../../../server/apps/monitor/tests/test_authorized_metric_query_service.py#L368)时在访问指标库前拒绝整批请求。超级用户的范围取决于调用方。[HTTP 视图](../../../server/apps/monitor/views/metrics_instance.py#L32)未传 `organization_scope`，超级用户可跨组织查询。[通用 NATS 查询](../../../server/apps/monitor/nats/generic_query.py#L595)传入了组织范围，超级用户也受该范围限制。
+3. 指标路径将授权标签组合和维度过滤条件填入[服务端模板](../../../server/apps/monitor/services/authorized_metric_query.py#L274)。复合标识按实例保留成组的标签，避免交叉拼出未授权组合。[VictoriaMetrics 客户端](../../../server/apps/monitor/utils/victoriametrics_api.py#L123)分别使用 `/api/v1/query` 和 `/api/v1/query_range` 读取即时值和区间序列。
+
+## 策略扫描如何生成和恢复告警
+
+[策略调度](../../../server/apps/monitor/services/policy_lifecycle.py#L280)按策略 ID 注册 Beat 任务。秒级策略用间隔调度，其他周期用 crontab。[`scan_policy_task`](../../../server/apps/monitor/tasks/monitor_policy.py#L187)用单例锁限制重复执行，跳过未启用或没有调度目标的策略。积压时按周期依次补扫，[单次最多三个窗口](../../../server/apps/monitor/constants/alert_policy.py#L7)。
+
+[`MonitorPolicyScan`](../../../server/apps/monitor/tasks/services/policy_scan/scanner.py#L49)按策略指定的实例或组织展开范围，只取对应对象下未删除的实例，并载入该策略状态为 `new` 的告警。[指标查询](../../../server/apps/monitor/tasks/services/policy_scan/metric_query.py#L286)以扫描时间为窗口右端，分批查询并合并序列。
+
+| 类型 | 触发和恢复 |
+|---|---|
+| 阈值 | 单指标检测按周期和触发次数取值。对活动告警，正常结果增加恢复计数，再次超限清零，处在保持区间时计数不变。[恢复条件](../../../server/apps/monitor/tasks/services/policy_scan/alert_detector.py#L447)大于零且计数达标时，锁定仍为 `new` 的告警并改为 `recovered`。 |
+| 无数据 | 存在性查询检查基线中的指标实例是否缺失，跳过已停放实例。[基线为空](../../../server/apps/monitor/tasks/services/policy_scan/alert_detector.py#L624)时独立策略回退到实例范围，策略组规则不触发。恢复窗口内重新出现同一指标实例才恢复。 |
+
+[事件管理器](../../../server/apps/monitor/tasks/services/policy_scan/event_alert_manager.py#L87)在同一策略内按 `metric_instance_id` 和 `alert_type` 复用活动告警。新告警、事件和原始数据记录在同一事务内写入。首次触发和升至更高等级会写事件。[同级持续命中或级别回落](../../../server/apps/monitor/tests/test_policy_scan_event_alert_manager.py#L229)不追加事件，也不下调告警级别。[事件唯一约束](../../../server/apps/monitor/models/monitor_policy.py#L357)对每条告警的触发、恢复、关闭分别去重，对升级按等级去重。
+
+[扫描流程](../../../server/apps/monitor/tasks/services/policy_scan/scanner.py#L222)将检测和告警写入视为关键步骤。异常上抛时，[任务不推进该窗口的 `last_run_time`](../../../server/apps/monitor/tasks/monitor_policy.py#L150)。基线增补和快照记录失败时，扫描可继续。恢复和新告警写入各自提交，整个扫描窗口没有统一事务。
+
+## Monitor 与 Alerts 如何同步状态
+
+启用通知后，[创建和升级](../../../server/apps/monitor/tasks/services/policy_scan/event_alert_manager.py#L216)在事务内登记待投递状态，提交后按渠道发送。[事件副本](../../../server/apps/monitor/services/alert_lifecycle_notify.py#L803)以 Monitor 告警 ID 作为 `external_id`，携带策略、实例、组织和资源信息。通知传输失败不回滚本地告警。
+
+- 默认即时投递。只有配置为 `nats` 且方法为 `receive_alert_events` 的渠道接收告警中心副本。[补偿任务](../../../server/apps/monitor/tasks/monitor_policy.py#L313)每五分钟按当前状态重试未确认告警，每批最多 200 条，重试计数达到 10 后停止。
+- [投递箱](../../../server/apps/monitor/services/alert_center_delivery.py#L21)要求启用 `MONITOR_ALERT_CENTER_OUTBOX_ENABLED` 并配置逐事件确认凭据。再开启 `MONITOR_ALERT_CENTER_OUTBOX_DELIVERY_ENABLED` 后，由投递箱接管副本发送。它按同一告警、同一渠道的[代次顺序](../../../server/apps/monitor/services/alert_center_delivery.py#L218)投递。[Alerts 逐事件回执](../../../server/apps/alerts/nats/nats.py#L968)用 `delivery_id` 对应请求，接受和重复均算成功。不可重试或用尽次数的失败会阻断该渠道的后续代次。
+- [告警中心回写关闭](../../../server/apps/monitor/services/alert_center_writeback.py#L36)只锁定仍为 `new` 的本地告警，记录关闭事件，不再回发通知。无数据告警同时清除匹配的基线。已恢复或已关闭的告警列入跳过清单。
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+以下保留原分析日期、代码行号和图件。图中现状对应当时的代码，演进建议与待验收事项仍需单独核对。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/monitor/`、`web/src/app/monitor/`，以及与指标链路直接相关的 NodeMgmt、Stargazer、Fusion Collector、VictoriaMetrics 适配。
@@ -498,3 +558,5 @@ web/src/app/monitor/
 - Monitor 与外部告警中心之间，关闭、恢复、认领等动作的最终所有权。
 
 这些数据确定前，可以完成 P0 的边界收口和可靠性建设；不建议提前实现复杂的 ScanPlanner 或拆分独立微服务。
+
+</details>

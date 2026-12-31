@@ -8,25 +8,27 @@ ARD 按代码组织模块入口、数据流和依赖证据。当前代码、配�
 
 | 模块 | 范围 |
 |---|---|
-| [alerts](modules/alerts.md) | 事件、告警、事故与通知处置 |
-| [apm](modules/apm.md) | 遥测服务、策略与事件 |
-| [cmdb](modules/cmdb.md) | 资产模型、实例关系与采集 |
-| [job-mgmt](modules/job-mgmt.md) | 脚本、Playbook 与作业执行 |
-| [log](modules/log.md) | 日志采集、查询与策略 |
-| [mlops](modules/mlops.md) | 数据集、训练与模型服务 |
-| [monitor](modules/monitor.md) | 监控对象、指标与告警策略 |
-| [node-mgmt](modules/node-mgmt.md) | 节点、控制器与采集器配置 |
-| [operation-analysis](modules/operation-analysis.md) | 数据源、画布与报表 |
-| [opspilot](modules/opspilot.md) | 模型接入、智能体、知识库与记忆 |
-| [patch-mgmt](modules/patch-mgmt.md) | 补丁、基线与治理执行 |
-| [platform-core](modules/platform-core.md) | 公共模型、认证、RPC 与控制台 |
-| [system-mgmt](modules/system-mgmt.md) | 身份、组织、权限与通知渠道 |
-| [rum](modules/rum.md) | 真实用户监控、回放与告警 |
-| [workflow](modules/workflow.md) | 工作流定义、执行及交付 |
-| [frontend](modules/frontend.md) | Web、移动端与嵌入式对话 |
-| [agents](modules/agents.md) | 采集、主机执行与安装 |
-| [algorithms](modules/algorithms.md) | 训练入口与服务构建 |
-| [infra-deployment](modules/infra-deployment.md) | 部署单元、启动与异步队列 |
+| [alerts](modules/alerts.md) | 事件接入、屏蔽与聚合、分派、事故、通知和来源关闭 |
+| [apm](modules/apm.md) | 遥测采集、服务目录、Trace 与拓扑、指标读源和策略评估 |
+| [cmdb](modules/cmdb.md) | 资产模型、实例关系、采集轮次、图写入与事件补偿 |
+| [job-mgmt](modules/job-mgmt.md) | 目标与凭据、脚本、Playbook、文件分发、取消与回调 |
+| [log](modules/log.md) | 日志接入、字段提取与查询、策略扫描、通知和关闭 |
+| [mlops](modules/mlops.md) | 数据集发布、训练调度、运行状态、模型服务与清理 |
+| [monitor](modules/monitor.md) | 监控实例与采集配置、指标授权、策略扫描和来源告警 |
+| [node-mgmt](modules/node-mgmt.md) | 控制器安装、节点身份与心跳、配置下发、节点退出与恢复 |
+| [operation-analysis](modules/operation-analysis.md) | 画布与数据源、分享身份、报表订阅、渲染与投递 |
+| [opspilot](modules/opspilot.md) | 模型接入、会话执行、知识检索、工具调用与记忆 |
+| [patch-mgmt](modules/patch-mgmt.md) | 主机与基线、合规评估、风险选择、安装与重启验证 |
+| [platform-core](modules/platform-core.md) | 应用装配、请求入口、控制台偏好、启动与就绪 |
+| [system-mgmt](modules/system-mgmt.md) | 登录、会话、角色、组织数据范围和网关身份 |
+| [rpc](modules/rpc.md) | 进程内调用、NATS 请求与响应、监听器和 JetStream |
+| [celery-runtime](modules/celery-runtime.md) | 周期调度、任务路由、队列归属与并发预算 |
+| [rum](modules/rum.md) | 浏览器采集、会话与追踪、回放授权、告警和投递 |
+| [workflow](modules/workflow.md) | 定义与发布、触发、执行、产物和完成通知 |
+| [frontend](modules/frontend.md) | Web 控制台、移动端与嵌入式对话的身份和请求路径 |
+| [agents](modules/agents.md) | 控制器安装、采集进程、主机与区域执行、结果回传 |
+| [algorithms](modules/algorithms.md) | 训练入口与数据下载、模型产物、服务构建与推理 |
+| [infra-deployment](modules/infra-deployment.md) | 部署单元、进程启动、就绪、队列与外部依赖 |
 
 ## 图件与历史分析
 

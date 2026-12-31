@@ -1,21 +1,99 @@
-# PatchMgmt 模块架构与代码结构分析
+# 补丁管理与主机治理
 
-## 当前代码入口
+代码基线 `0d906e18`。PatchMgmt 管理补丁目录、目标主机、基线和执行记录。[待治理风险](../../../server/apps/patch_mgmt/services/risk_service.py#L401)随当前评估结果变化。[执行记录的风险项](../../../server/apps/patch_mgmt/services/execution_record_service.py#L304)保留当次验证结果，详情中的[主机要求列表](../../../server/apps/patch_mgmt/serializers/governance.py#L303)另查最新合规快照。
 
-本页覆盖补丁、基线与治理执行。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+```mermaid
+flowchart TD
+    S["补丁源或手工录入"] --> P["补丁库"]
+    P --> B["基线要求"]
+    T["目标主机"] --> H["主机与基线的绑定"]
+    B --> H
+    H --> A["手工或周期评估"]
+    A --> C["逐项合规快照"]
+    C --> R["按可见主机汇总风险"]
+    R -->|选择主机和补丁| I["安装任务"]
+    I --> W["按主机分派给执行器"]
+    W -->|无需重启| V["验证任务"]
+    W -->|需要重启| D["按策略或人工安排重启"]
+    D -->|确认启动标识变化| V
+    V --> C
+```
 
-- [server/apps/patch_mgmt/urls.py](../../../server/apps/patch_mgmt/urls.py)。
-- [server/apps/patch_mgmt/models](../../../server/apps/patch_mgmt/models)。
-- [server/apps/patch_mgmt/tasks.py](../../../server/apps/patch_mgmt/tasks.py)。
-- [server/apps/patch_mgmt/nats_api.py](../../../server/apps/patch_mgmt/nats_api.py)。
+## 目录、基线与权限
 
-专题见[补丁执行与治理边界](patch-execution.md)。
+[应用路由](../../../server/apps/patch_mgmt/urls.py)在 `/api/v1/patch_mgmt/api/` 下提供补丁、目标、基线、风险和治理接口。[补丁源、补丁与基线](../../../server/apps/patch_mgmt/services/target_access.py#L149)是共享资源。接口检查功能权限和当前组织，不按这三类资源的实例授权过滤。
+
+| 数据 | 写入与读取边界 |
+|---|---|
+| [补丁目录](../../../server/apps/patch_mgmt/models/patch.py#L24) | 一条 `Patch` 可关联多个 `PatchSource`。Linux 详情记录公告涉及的软件包、版本和架构，Windows 详情记录 KB、更新 ID 和手工安装包。 |
+| [基线要求](../../../server/apps/patch_mgmt/models/baseline.py#L36) | 同一基线只引用同一补丁一次。[保存基线](../../../server/apps/patch_mgmt/views/baseline.py#L112)核对版本，要求变化时取消相关评估，[重置绑定](../../../server/apps/patch_mgmt/views/baseline.py#L574)并清除旧快照与人工确认。 |
+| [目标主机](../../../server/apps/patch_mgmt/models/patch_target.py#L29) | `PatchTarget` 独立保存来源、节点或云区域标识及连接配置。`HostBaselineBinding` 使每台主机最多绑定一条基线。[绑定接口](../../../server/apps/patch_mgmt/views/baseline.py#L207)检查操作权限和系统类型，换绑后等待重新评估。 |
+
+[补丁源预览](../../../server/apps/patch_mgmt/views/patch_source.py#L257)只返回候选项。选中后，Linux 在请求内[写入目录](../../../server/apps/patch_mgmt/services/source_sync_service.py#L427)，WSUS 则先返回受理结果与任务 ID，由 [Celery 任务](../../../server/apps/patch_mgmt/tasks.py#L789)写入元数据并释放同步标记。[内置源](../../../server/apps/patch_mgmt/views/patch_source.py#L218)拒绝全量同步。
+
+[目标权限](../../../server/apps/patch_mgmt/services/target_access.py#L32)按当前组织、团队授权和主机实例规则分别计算 `View` 与 `Operate`。[风险列表](../../../server/apps/patch_mgmt/views/risk.py#L67)按可见主机过滤。[回归用例](../../../server/apps/patch_mgmt/tests/test_target_rooted_access_views.py#L123)核对此行为。它与[产品文档](../../design/product-decisions/patch-management-product.md#L86)中主机、补丁、基线三类权限取交集的描述有差异。[数据权限候选项](../../../server/apps/patch_mgmt/nats_api.py#L12)只登记 `patch_target`，查询的组织必须在调用者获准的集合中。
+
+[执行记录](../../../server/apps/patch_mgmt/views/governance.py#L43)中有可见主机就可能查到该任务。[详情序列化](../../../server/apps/patch_mgmt/serializers/governance.py#L298)对 `host_results` 和 `risk_items` 按可见主机过滤，另保留原始 `risk_snapshot` 字段。该字段来自[提交时的完整选择](../../../server/apps/patch_mgmt/services/governance_service.py#L392)，不能假设其中各项都已按当前查看者的权限过滤。
+
+## 评估如何产生风险
+
+- [手工评估基线](../../../server/apps/patch_mgmt/views/baseline.py#L410)要求 `patch_governance-Add`。接口从绑定中选取可操作主机，缺少要求或可操作主机时拒绝创建。任务保存要求和绑定的签名。
+- [扫描设置](../../../server/apps/patch_mgmt/serializers/scan_setting.py#L308)按时区更新 Beat 的周期任务。[周期扫描](../../../server/apps/patch_mgmt/tasks.py#L91)读取全局开关，直接为全部目标创建 `assess` 任务并保存通知规则。未绑定主机没有基线合规结果。
+- [评估和验证](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L3229)共用采集逻辑。[解析器](../../../server/apps/patch_mgmt/services/assess_parsers.py#L561)将 Linux 软件包版本或 Windows 更新、替代 KB 等事实交给[合规评估器](../../../server/apps/patch_mgmt/services/compliance_evaluator.py#L547)。启用 [Windows 离线目录](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L1192)却找不到可用文件时，该主机评估失败。
+- [回写服务](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L1913)用本次结果替换绑定下的 `HostComplianceSnapshot`。每条要求记录满足、缺失、未知或不适用及依据。评估命令失败时绑定记为失败，验证命令失败时[保留上次合规结果](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L1861)。
+- [风险计算](../../../server/apps/patch_mgmt/services/risk_service.py#L458)跳过待评估、评估中、未配置、失败或不适用的绑定。对其余绑定，缺少逐项快照且绑定状态非未知时按缺失展示。已有快照时，[人工确认](../../../server/apps/patch_mgmt/services/requirement_decision.py#L383)可将无法识别的 Windows KB 标为需要安装或已确认不安装。安装后复评仍无法识别时回到待确认。
+- [重启状态](../../../server/apps/patch_mgmt/services/risk_service.py#L361)按主机与补丁判断。新评估和失败的重装都不会自动消除[尚待重启的安装](../../../server/apps/patch_mgmt/services/risk_service.py#L248)。后续重启任务完成、评估或验证发现启动标识变化可提供[重启证据](../../../server/apps/patch_mgmt/services/requirement_decision.py#L225)。Windows 缺少原标识时还能比较启动时间与安装结束时间。
+
+基线评估的签名有一处范围差异。[创建时](../../../server/apps/patch_mgmt/views/baseline.py#L463)只计可操作主机，[回写时](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L1834)比对该基线全部绑定。例如一条基线绑定两台主机，操作者只能操作其中一台。[任务只纳入这一台](../../../server/apps/patch_mgmt/tests/test_target_rooted_access_views.py#L246)，回写时却读到两条绑定，签名不匹配，服务跳过本次合规回写。
+
+## 两台主机各安装一个补丁
+
+[双主机用例](../../../server/apps/patch_mgmt/tests/test_execution_records.py#L507)为主机 A 选择 `openssl`，为主机 B 选择 `curl`。这两个选择决定了每台主机的安装范围。
+
+1. [待治理页](../../../web/src/app/patch-manager/%28pages%29/risk-pending/page.tsx#L481)把每项转成 `(host_id, patch_id)`，连同执行窗口和自动重启选项[提交](../../../web/src/app/patch-manager/api/index.ts#L378)到 `risk/remediate/`。[风险视图](../../../server/apps/patch_mgmt/views/risk.py#L139)检查 `patch_risk-Add` 和全部所选主机的 `Operate`。成功返回 201 和任务 ID。
+2. [治理服务](../../../server/apps/patch_mgmt/services/governance_service.py#L291)锁定目标并重读绑定，逐对检查当前基线要求与缺失快照。无法识别的 Windows KB 还可凭[有效安装确认与手工包](../../../server/apps/patch_mgmt/services/requirement_decision.py#L545)进入治理。立即执行遇到活动任务返回 409。
+3. [建单事务](../../../server/apps/patch_mgmt/services/governance_service.py#L154)写入 `GovernanceTask` 和每台主机的 `GovernanceTaskHost`，将选择对保存在 `risk_snapshot`。[事务提交后](../../../server/apps/patch_mgmt/services/governance_service.py#L102)才投递父任务，未来窗口用起始时间调度。投递失败时父任务和主机记录均标为失败。
+4. [父任务](../../../server/apps/patch_mgmt/tasks.py#L366)进入运行态，给每台等待中的主机分派子任务。[主机任务](../../../server/apps/patch_mgmt/tasks.py#L586)检查执行窗口和[主机占用](../../../server/apps/patch_mgmt/tasks.py#L485)。重启要等立即安装结束。自动重启和验证优先于尚未开始的独立窗口任务。执行前[原子领取](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L1503)等待记录，写入执行令牌和阶段截止时间，随后[再次检查占用](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L3950)。
+5. [安装前复核](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L3975)按主机读取选择对。主机 A 只取 `openssl`。基线或可治理范围不再匹配时记录 `assessment_stale` 并结束该主机的执行。[安装预检](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L2828)还核对 Linux 平台和磁盘空间，Windows 手工包在分发前[复核内容、签名及 KB](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L2473)。
+
+安装超时后若走[重新评估核验](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L3328)，服务取该主机当前基线与整张任务 `patch_list` 的交集，并检查[是否全部满足](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L3411)。若两台主机共用包含这两项要求的基线，核验 A 时也可能检查 `curl`，即使安装时只为 A 选择了 `openssl`。
+
+## 主机命令发往哪里
+
+[连通性探测](../../../server/apps/patch_mgmt/services/target_connectivity.py#L89)与[命令执行](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L467)共用[目标路由](../../../server/apps/patch_mgmt/services/target_execution_route.py#L80)。默认路由要求已安装 NodeMgmt。PatchMgmt 直接调用执行器 RPC，不创建 JobMgmt 作业。
+
+| 目标 | 执行器与回执 |
+|---|---|
+| 从节点管理纳入 | [Executor](../../../server/apps/rpc/executor.py#L88)按 `node_id` 请求节点的 [本机执行器](../../../agents/nats-executor/local/executor.go#L824)。Windows 节点用 PowerShell。 |
+| 手工 Linux | [区域服务](../../../server/apps/node_mgmt/services/cloudregion.py#L101)根据云区域路由名确定执行器实例。[SSH 客户端](../../../server/apps/rpc/executor.py#L191)向[区域执行器](../../../agents/nats-executor/ssh/executor.go#L1170)提交目标连接参数与命令。 |
+| 手工 Windows | [区域解析器](../../../server/apps/node_mgmt/services/windows_remote_bootstrap.py#L64)选择健康的 Ansible Executor。[手工目标执行入口](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L191)通过 WinRM 运行 `win_shell`。收到异步受理回执后按任务 ID [查询结果](../../../agents/ansible-executor/service/nats_service.py#L565)。显式直连仅允许在调试模式使用。 |
+
+Windows 安装时，[执行器](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L552)在主机上安排计划任务，平台[轮询安装结果](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L2752)。收到提交回执时仍需等待安装完成。
+
+## 完成、超时与回收
+
+[队列配置](../../../server/apps/core/celery_runtime/manifest.py#L173)将父任务、主机任务和重启恢复检查发到 `background`，[超时巡检](../../../server/apps/patch_mgmt/config.py#L92)在[任务声明](../../../server/apps/patch_mgmt/tasks.py#L647)中指定 `patch_maintenance`，单机结果核验发到 `state`。
+
+- [父任务汇总](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L3655)区分两种 `pending_reboot`。安装任务可在等待重启时结束，重启任务仍需等待主机恢复。前者不占用主机，后者仍占用。安装完成且无需重启的主机进入[自动验证](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L3823)。
+- [主机忙时](../../../server/apps/patch_mgmt/tasks.py#L542)，独立窗口任务只能在窗口内延后。后续重启或验证任务仍在等待时更新心跳，10 秒后重新排队。[派发超时巡检](../../../server/apps/patch_mgmt/tasks.py#L686)跳过仍受阻或近期更新过心跳的后续任务。
+- 开启[自动重启](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L3733)时，链路超期或重启需求不明的主机不自动重启。从待治理页[新建手工重启任务](../../../server/apps/patch_mgmt/services/governance_service.py#L420)要求窗口和预览所得的 `scope_token`，拒绝容器目标。[下发前](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L2377)取不到启动标识时跳过重启并记为 `reboot_failed`。[恢复检查](../../../server/apps/patch_mgmt/tasks.py#L915)只领取重启任务中的待恢复主机，[启动标识变化](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L2320)后创建或复用验证任务。领取超时可回收，超过恢复期限记为 `reboot_failed`。
+- [超时巡检](../../../server/apps/patch_mgmt/tasks.py#L647)和[主机软超时](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L3594)将超时的扫描阶段标为失败。安装或重启转入 `reconciling`，[核验任务](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L3504)不重复安装或重启。核验到期仍无结论时记为 `pending_confirmation`。[阶段与令牌检查](../../../server/apps/patch_mgmt/services/patch_execution_service.py#L1524)阻止迟到的执行结果覆盖已变化的主机状态。
+- [历史对账](../../../server/apps/patch_mgmt/services/governance_convergence.py#L240)可将过期活动记录标为失败，不重跑过期主机。[立即任务检查](../../../server/apps/patch_mgmt/services/governance_service.py#L134)、[父任务启动](../../../server/apps/patch_mgmt/tasks.py#L407)和[管理命令](../../../server/apps/patch_mgmt/management/commands/reconcile_patch_governance_history.py)都可触发。运行期对账启用 [`continue_chain`](../../../server/apps/patch_mgmt/services/governance_convergence.py#L350) 时，如果带链路期限的安装父任务因此结束，事务提交后会为同批符合条件的主机安排自动重启或验证。管理命令默认不接续。
+- [执行记录列表](../../../server/apps/patch_mgmt/services/execution_record_service.py#L87)只列安装与重启根任务。自动步骤按 `parent_task` 归入原记录。[取消](../../../server/apps/patch_mgmt/views/governance.py#L167)只影响有操作权限且仍在等待的主机。[重试](../../../server/apps/patch_mgmt/services/governance_service.py#L526)另建根记录，用 `source_record` 关联来源。重试可[立即创建单主机任务](../../../server/apps/patch_mgmt/services/governance_service.py#L592)，不沿用原窗口。安装后的自动重启子任务处于 `failed`、`reboot_failed` 或 `pending_confirmation` 时，[重试只执行重启](../../../server/apps/patch_mgmt/services/governance_service.py#L565)。已有重启证据时会拒绝重试，提示重新评估。
+- 启用周期通知且有不合规或失败主机时（[合规状态未知也计入失败](../../../server/apps/patch_mgmt/services/assessment_notification.py#L25)），[通知服务](../../../server/apps/patch_mgmt/services/assessment_notification.py#L87)按任务和渠道创建投递记录。[发送任务](../../../server/apps/patch_mgmt/tasks.py#L191)通过 SystemMgmt 投递，[定期对账](../../../server/apps/patch_mgmt/tasks.py#L303)补建遗漏记录并处理到期重试。
+
+## 测试与相关资料
+
+[权限范围](../../../server/apps/patch_mgmt/tests/test_target_rooted_access_views.py)和[逐项评估](../../../server/apps/patch_mgmt/tests/test_compliance_evaluator.py)覆盖可操作主机、架构适用性和替代 KB。[提交后投递](../../../server/apps/patch_mgmt/tests/test_governance_task_commit_visibility.py)、[逐主机选择](../../../server/apps/patch_mgmt/tests/test_execution_records.py#L571)、[超时处理](../../../server/apps/patch_mgmt/tests/test_governance_timeout.py#L506)和[恢复超时后结束父任务](../../../server/apps/patch_mgmt/tests/test_governance_timeout.py#L800)覆盖任务边界。
+
+相关资料见[补丁管理产品约定](../../design/product-decisions/patch-management-product.md)和[补丁执行与治理专题](patch-execution.md)。两份资料有各自的同步基线。
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+以下保留原分析日期、代码行号和图件。图中现状对应当时的代码，演进建议与待验收事项仍需单独核对。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/patch_mgmt/`，以及直接相连的 HTTP/Beat、Celery、数据库、NodeMgmt、SystemMgmt、Ansible/Executor、SSH/WinRM、Linux Repo 与 WSUS 边界。
@@ -394,3 +472,5 @@ SourceSyncRun → Canonical Patch Graph
 ## 11. 验证说明
 
 三份 Archify 交付物均通过 showcase 验证：9/9 检查、0 composition errors、0 warnings。HTML 还通过 1440×900、1600×1000、1920×1080、2048×1320 的 light containment 检查，并人工检查了最小 light 与最大 dark 截图；未发现节点遮挡、路线歧义、卡片溢出或不可读文本。
+
+</details>

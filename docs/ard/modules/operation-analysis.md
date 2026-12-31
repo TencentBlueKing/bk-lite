@@ -1,19 +1,62 @@
-# OperationAnalysis 模块架构与代码结构分析
+# 运营分析的画布、数据源、分享与报表
 
-## 当前代码入口
+代码基线 `0d906e18`。用户打开画布、通过分享查看画布、按订阅收到 PDF，三条路径用到同一份画布定义，取数时使用的身份和时间点各不相同。排查时先找到[画布和数据源的入口](../../../server/apps/operation_analysis/urls.py)，再按请求类型判断权限、快照和结果归属。
 
-本页覆盖数据源、画布与报表。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+```mermaid
+flowchart TD
+    U["当前用户与组织"] --> C["查看画布和组件配置"]
+    S["分享链接与登录访客"] --> V["核对访客会话与分享者权限"]
+    V -->|以分享者身份限制查询| Q["数据源取数"]
+    C --> Q
+    Q --> L["本地函数或 NATS 业务接口"]
+    Q --> E["其他数据源适配器"]
+    C --> B["配置报表订阅"]
+    B -->|到期或手工触发| J["执行记录与输入快照"]
+    J --> W["领取渲染名额并复核创建者"]
+    W --> R["渲染快照与受限会话"]
+    R -->|限定资源取数| Q
+    R --> P["生成 PDF"]
+    P --> M["邮件投递与结果核对"]
+```
 
-- [server/apps/operation_analysis/urls.py](../../../server/apps/operation_analysis/urls.py)。
-- [server/apps/operation_analysis/models](../../../server/apps/operation_analysis/models)。
-- [server/apps/operation_analysis/tasks](../../../server/apps/operation_analysis/tasks)。
-- [server/apps/operation_analysis/nats](../../../server/apps/operation_analysis/nats)。
+## 画布可见时能查哪些数据
+
+[画布视图](../../../server/apps/operation_analysis/views/view.py#L269)按画布类型应用权限。目录负责分组。普通用户先受组织范围约束，再按[实例或整组织授权](../../../server/apps/operation_analysis/services/data_permission.py#L46)过滤自建画布和数据源管理列表。内置对象保留组织范围内的可见性。关联拓扑等组件还有[场景权限查询](../../../server/apps/operation_analysis/services/dashboard_scene_permission.py#L82)，需要结合具体实例判断。
+
+[内置画布生命周期](../../design/product-decisions/builtin-canvas-lifecycle.md)要求按 `build_in_key` 原位更新，保留主键供分享和订阅继续引用。[初始化命令](../../../server/apps/operation_analysis/management/commands/init_builtin_canvases.py)分别处理导入和退役。内置数据源有[独立的组织规则](../../../server/apps/operation_analysis/common/datasource_visibility.py#L12)，空名单全局可见，非空名单按当前组织匹配。自建数据源空名单没有这项待遇。
+
+| 查询环节 | 追踪依据 |
+|---|---|
+| 编辑器里能否找到数据源 | [管理列表](../../../server/apps/operation_analysis/views/datasource_view.py#L1445)检查启用状态、组织和数据权限。按画布引用的 ID 查询元数据有[单独入口](../../../server/apps/operation_analysis/views/datasource_view.py#L1422)。 |
+| 组件如何请求数据 | [取数视图](../../../server/apps/operation_analysis/views/datasource_view.py#L848)拒绝旧式原始监控查询，检查数据源的组织可见性，解析参数，再按来源类型分派。普通画布取数不叠加数据源管理列表的实例权限。报表会话另行检查创建者的当前权限。 |
+| 业务查询发往哪里 | [请求身份](../../../server/apps/operation_analysis/common/get_nats_source_data.py#L49)随调用传递。[查询服务](../../../server/apps/operation_analysis/common/get_nats_source_data.py#L241)在 `IS_LOCAL_RPC=1` 且命中方法映射时直接用 `AppClient`，其他 NATS 查询按命名空间选择连接和方法。缺失目标配置时查询失败。 |
+
+## 分享时谁在取数
+
+1. [分享令牌](../../../server/apps/operation_analysis/services/share_token.py#L39)包含协议版本、公开 ID 和签名。登录访客通过[兑换流程](../../../server/apps/operation_analysis/services/share_service.py#L309)建立访问会话。分享令牌与会话 ID 用途不同。
+2. [每次解析会话](../../../server/apps/operation_analysis/services/share_service.py#L376)检查访客账号、域和有效期，再[复核链接](../../../server/apps/operation_analysis/services/share_service.py#L272)对应的资源、租户、空间和分享者当前查看权限。资源被移除或分享者失权会使链接失效。
+3. [分享查询](../../../server/apps/operation_analysis/views/share_view.py#L440)检查画布引用的数据源，以分享者身份委托取数。[参数过滤](../../../server/apps/operation_analysis/services/share_service.py#L683)拒绝未声明字段和越界命名空间，并限制固定参数。访客可以操作画布允许的筛选条件。
+
+## 订阅如何生成一份报告
+
+[到期扫描器](../../../server/apps/operation_analysis/services/due_subscription_scanner.py#L36)按下次时间和 ID 选取活跃订阅。[定时执行](../../../server/apps/operation_analysis/services/execution_service.py#L538)锁定订阅并复核到期时间，按订阅与计划时刻查重。[手工执行](../../../server/apps/operation_analysis/services/execution_service.py#L432)只允许仍能查看源画布的订阅创建者发起，按订阅和请求 ID 复用记录。已有执行尚未结束时，定时任务跳过，使用新请求 ID 手工触发会收到校验错误。
+
+- **领取**。输入快照成功且执行处于 `PENDING` 时，事务提交后才安排渲染。快照失败会保留 `FAILED` 记录。[投递失败](../../../server/apps/operation_analysis/services/execution_service.py#L680)只将仍为 `PENDING` 的记录改为 `FAILED`。[渲染名额](../../../server/apps/operation_analysis/services/execution_service.py#L57)占满时延后投递。调度和渲染由[不同队列](celery-runtime.md#报表订阅如何从扫描转到渲染)承接。
+- **取数**。[执行编排](../../../server/apps/operation_analysis/services/execution_orchestrator.py#L498)先复核创建者和资源，再读取输入快照、准备渲染快照。执行中源画布被删且已有渲染快照时，[权限步骤](../../../server/apps/operation_analysis/services/execution_orchestrator.py#L103)允许继续。[渲染令牌](../../../server/apps/operation_analysis/services/render_token_service.py#L122)绑定执行 ID，只能在执行中消费一次，失效、撤销或账号停用时拒绝。[会话取数](../../../server/apps/operation_analysis/services/render_scope_service.py#L138)还会核对快照、执行尝试、组织成员资格和资源清单。
+- **交付**。[投递服务](../../../server/apps/operation_analysis/services/delivery_service.py#L79)先查已送达记录。[重试入口](../../../server/apps/operation_analysis/services/execution_orchestrator.py#L473)按失败阶段决定从准备快照、渲染还是投递继续。仅重试投递时先检查已有产物。[超时检查](../../../server/apps/operation_analysis/services/execution_timeout_checker.py#L87)优先核实投递结果。已送达可确认为成功，SMTP 结果不明时记为 `UNKNOWN`，需先核实邮件是否发出。
+
+## 可核验用例
+
+- [组织与实例权限](../../../server/apps/operation_analysis/tests/test_data_permission_scope.py)、[数据源可见性](../../../server/apps/operation_analysis/tests/test_datasource_visibility.py)和[场景权限](../../../server/apps/operation_analysis/tests/test_dashboard_scene_permission.py)分别覆盖三处过滤。
+- [分享入口](../../../server/apps/operation_analysis/tests/test_share_api.py)与[分享服务](../../../server/apps/operation_analysis/tests/test_share_service.py)覆盖会话、失权和取数范围。
+- [到期扫描](../../../server/apps/operation_analysis/tests/test_due_subscription_scanner.py)、[手工去重](../../../server/apps/operation_analysis/tests/test_dashboard_report_manual_idempotency.py)、[执行领取](../../../server/apps/operation_analysis/tests/test_execution_claim.py)、[令牌消费](../../../server/apps/operation_analysis/tests/test_dashboard_report_render_token.py)和[编排恢复](../../../server/apps/operation_analysis/tests/test_execution_orchestrator.py)可按执行阶段定位。
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+以下保留原分析日期、代码行号和图件。图中现状对应当时的代码，演进建议与待验收事项仍需单独核对。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/operation_analysis/`，以及直接相连的 NATS、MySQL/PostgreSQL、REST/Prometheus、WeOps、MinIO、Chromium、SMTP 和 Celery/Beat 边界。REST/Excel 查询转换在 Server 进程和既有 Excel Worker 内完成，没有独立 Runner。
@@ -237,3 +280,5 @@ ScheduleRun / Execution
 8. **每个列表和批量接口都要有四个上限。** item count、response bytes、duration/deadline、concurrency；达到上限时返回截断信息，不静默丢数据。
 9. **普通查看、分享和报告必须共用同一 QueryPlan 编译器。** 入口可有不同 scope adapter，但不得各自解释 Canvas JSON 或绕过预算。
 10. **保留现有安全与可靠性基础。** Connection 加密、HTTP SSRF 防护、REST/Excel 只读行查询、Excel generation、不可变快照、Render Token、分享 principal 和状态 CAS 都应继续深化。
+
+</details>

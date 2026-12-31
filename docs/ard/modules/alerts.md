@@ -1,23 +1,71 @@
-# Alerts 模块架构与代码结构分析
+# 告警中心的事件、告警与事故
 
-## 当前代码入口
+代码基线 `0d906e18`。来源系统保留领域告警。告警中心把收到的副本保存为 `Event`，再按策略生成 `Alert`。一条事件能被多个告警引用，一条事故记录 `Incident` 也能关联多条告警。这两层都是[多对多关系](../../../server/apps/alerts/models/models.py#L147)，三种记录各有自己的 ID。
 
-本页覆盖事件、告警、事故与通知处置。入口已按本次迁移基线 `517f0dbc2c40616253f1152fa07d2be418746aaa` 核对。
-完整模块清单、公开入口与直接静态依赖见 [代码索引](../code-index.md)。静态导入不代表运行时调用或就绪顺序。
+```mermaid
+flowchart TD
+    H["外部告警源与 SNMP Trap 桥接"] --> W["HTTP 接收器"]
+    D["领域应用选用告警中心渠道"] --> N["NATS 接收器"]
+    W --> E["字段映射、组织解析、批量富化"]
+    N --> E
+    E --> F["接入去重，写入 Event"]
+    F --> S["检查事件屏蔽"]
+    S -->|未屏蔽的产生事件| I["即时策略"]
+    F --> P["定时读取窗口或检查心跳"]
+    I --> A["中心告警 Alert"]
+    P --> A
+    F -->|恢复或关闭事件| R["匹配并检查关联告警"]
+    R --> A
+    A --> O["分派、通知和动作"]
+    A -->|人工关联| C["事故 Incident"]
+```
 
-- [server/apps/alerts/urls.py](../../../server/apps/alerts/urls.py)。
-- [server/apps/alerts/models](../../../server/apps/alerts/models)。
-- [server/apps/alerts/tasks](../../../server/apps/alerts/tasks)。
-- [server/apps/alerts/nats](../../../server/apps/alerts/nats)。
+## 哪些事件进入中心
 
-## 当前实现的校准
+[HTTP 接收器](../../../server/apps/alerts/views/receiver.py#L24)按路径或请求体的 `source_id` 查找生效的告警源，适配器按来源解析载荷。组织密钥决定事件归属。[SNMP Trap 桥接](../../../server/apps/alerts/service/snmp_trap_bridge.py#L253)从 Vector 消息中挑出 Trap，再发 Webhook。这个源还可用源级密钥，事件归默认组织。普通 HTTP 批次部分接收返回 [207，全部跳过或出错返回 422](../../../server/apps/alerts/views/receiver.py#L134)。云厂商适配器另报 `catalog_skipped`。
 
-旧报告关于通知 Outbox 无条件成功的结论不能继续作为现状。[outbox.py](../../../server/apps/alerts/service/outbox.py) 通过扩展处理器分派投递，[notification_delivery.py](../../../server/apps/alerts/service/notification_delivery.py) 持有逐渠道投递任务，[AlertNotificationDelivery](../../../server/apps/alerts/models/outbox.py) 保存逐渠道状态、尝试次数和 claim token。旧图保留当时问题及设计背景；确认当前投递保证时须检查这些实现及对应测试。
+[系统管理](../../../server/apps/system_mgmt/nats/channels.py#L232)把方法为 `receive_alert_events` 的 NATS 渠道识别为告警中心事件副本。应用选用该渠道才走这条通知路径。[NATS 接收器](../../../server/apps/alerts/nats/nats.py#L883)检查推送方与生效源。内部白名单推送方携带组织时验证签名，[兼容开关](../../../server/apps/core/utils/internal_event_auth.py#L129)默认允许旧消息缺少签名。可信事件优先用非空 `organizations`，缺省时回退到密钥解析的组织。逐条确认模式 `per_event_v1` 另验共享令牌，单批最多 200 条。
+
+[适配器](../../../server/apps/alerts/common/source_adapter/base.py#L239)先映射字段，再按规则[批量富化](../../../server/apps/alerts/enrichment/engine.py#L165)。[CMDB 查询](../../../server/apps/alerts/enrichment/providers/cmdb.py#L189)须有组织范围。结果与规则执行状态分别写入 `enrichment` 和 `enrichment_meta`。富化异常仍可保存事件。接入响应中的 `accepted` 统计本批新增事件，后续[屏蔽、即时建警或恢复匹配](../../../server/apps/alerts/common/source_adapter/base.py#L688)失败不会撤销已写入的事件。
+
+## 重复上报与重复建警
+
+| 环节 | 如何识别同一条记录 |
+|---|---|
+| 接入 | [`ingest_key`](../../../server/apps/alerts/models/models.py#L119)通常由源、推送方、`external_id`、动作和开始时间生成。适配器先在批内和库中去重，数据库按源、推送方和幂等键约束并发写入。逐条确认可带生命周期动作和代次，`delivery_id` 只关联回执。 |
+| 即时建警 | [即时分发器](../../../server/apps/alerts/aggregation/processor/instant_dispatcher.py#L255)重新检查库中的屏蔽状态，按策略 ID 和事件 ID 生成指纹。小批同步建警，大批交给 Celery，入队失败时回到同步处理。 |
+| 周期聚合 | [窗口查询](../../../server/apps/alerts/aggregation/processor/aggregation_processor.py#L146)按 `received_at` 左闭右开取 `created`，排除屏蔽事件和本策略已结束告警的事件。DuckDB 按[非空维度](../../../server/apps/alerts/aggregation/templates/macros.jinja#L18)分组，全部为空时用 `external_id`。计算[最终指纹](../../../server/apps/alerts/aggregation/processor/aggregation_processor.py#L790)前会移除策略 ID 前缀，不同策略的同一组值可能命中同一条活动告警。 |
+
+[告警构建器](../../../server/apps/alerts/aggregation/builder/alert_builder.py#L306)在短事务内锁定活动指纹。首次建警时归属取策略的 `dispatch_team`，初态为 `unassigned`。已有告警追加关联事件，提交后再汇总历史字段。已处理、已关闭、自动关闭和自动恢复都属于非活动状态。保存非活动状态会[释放指纹](../../../server/apps/alerts/tests/test_active_fingerprint.py#L19)。
+
+[Beat 配置](../../../server/apps/alerts/config.py#L12)每分钟触发聚合。部分分组失败时，[已提交的组照常安排分派，策略执行时间不推进](../../../server/apps/alerts/tests/test_aggregation_bounded_window.py#L151)。[缺失检测](../../../server/apps/alerts/aggregation/processor/aggregation_processor.py#L238)另锁策略，按最后心跳和截止时间决定是否建警。新心跳到来且开启自动恢复时，才恢复对应的缺失告警。
+
+## 分派、处置与关闭
+
+[控制台告警列表](../../../server/apps/alerts/views/alert.py#L97)默认合并组织可见范围和本人处理的告警。普通用户仍需有效的当前组织会话。批量操作要求 `Alarms-Edit`，逐条核对可操作 ID。处理人身份不会扩大通用修改和删除权限。
+
+- [自动分派](../../../server/apps/alerts/common/assignment.py#L92)按优先级选择首个成功分派的规则。观察中的会话告警延后分派，超时确认后再提交分派请求。分派后进入 `pending`，处理人认领后进入 `processing`，转派回到 `pending`。
+- [周期调度](../../../server/apps/alerts/config.py#L44)已停用未分派告警的兜底重试。启用 Celery 时，[初始化](../../../server/apps/core/management/commands/batch_init.py#L427)会[停用已有的周期任务](../../../server/apps/alerts/tests/test_disable_unassigned_retry_beat.py#L59)。修改分派规则后，历史未分派告警不会由该任务自动重新匹配。
+- 恢复或关闭事件按[源、推送方、外部 ID 和组织](../../../server/apps/alerts/aggregation/recovery/match_key.py#L6)关联。普通聚合告警下每条产生事件都有更晚的结束事件时，[恢复检查器](../../../server/apps/alerts/aggregation/recovery/recovery_checker.py#L33)锁行复核活动状态，再写 `auto_recovery`。[超时自动关闭](../../../server/apps/alerts/common/auto_close.py#L96)另按最后事件时间和策略分钟数判断，写 `auto_close`。仍有未恢复监控事件的近期自动关闭告警可重新打开。
+- [控制台关闭](../../../server/apps/alerts/service/alter_operator.py#L469)要求当前处理人且处于处理中。[开放接口](../../../server/apps/alerts/open_api/services.py#L234)检查功能权限和告警范围后启用 `api_close`，待响应告警也可关闭，免处理人判断。
+- 除非显式传入 `close_source=false`，关闭事务提交后还会派发来源关闭任务。它只从关联的 NATS 产生事件中取 [Monitor 和 Log 的外部 ID](../../../server/apps/alerts/service/source_targets.py#L25)，按来源[分批请求关闭](../../../server/apps/alerts/service/source_close_hook.py#L23)。源侧失败不撤销中心关闭，源侧策略继续检测。ITSM 结单使用独立关闭函数，不会触发这条回写。
+
+## 通知结果、动作与事故
+
+生命周期分发分别登记自动分派和动作。`AlertOutbox` 按幂等键保存投递请求，事务提交后调度，消息代理不可用时[记录保留为待投递](../../../server/apps/alerts/tests/test_action_dispatch_hooks_service.py#L20)。Beat 分别扫描待投递的父记录和渠道记录。
+
+[通知父记录](../../../server/apps/alerts/service/outbox.py#L122)在默认路径下先生成逐渠道记录，再标记 `delivered`。实际结果看 [`AlertNotificationDelivery`](../../../server/apps/alerts/service/notification_delivery.py#L109)。每个渠道独立领取、记录次数和结果。[部分成功时只重试失败渠道](../../../server/apps/alerts/tests/test_notification_delivery_service.py#L62)，旧工作进程无法用过期的 `claim_token` 覆盖新结果。
+
+[动作引擎](../../../server/apps/alerts/action/engine.py#L14)按规则、告警和触发事件去重。作业动作[提交脚本](../../../server/apps/alerts/action/handlers/job.py#L78)后保存任务 ID，等 [NATS 回调](../../../server/apps/alerts/nats/job_result.py#L18)更新执行结果。[ITSM 建单](../../../server/apps/alerts/itsm/service.py#L109)单独评估，按规则主键顺序取首条匹配规则，一条告警最多绑定一张主工单。
+
+事故独立记录状态。确认使事故进入处理中，关闭后可以[重新打开](../../../server/apps/alerts/tests/test_incident_operator.py#L55)。查看事故后，[关联告警列表](../../../server/apps/alerts/views/incident.py#L418)还会按告警权限过滤。[影响拓扑](../../../server/apps/alerts/service/incident_impact_topology.py#L104)用可见告警中的 `cmdb_id` 查询 CMDB，传入当前用户身份。事故协作不扩大告警或资产权限。
 
 ## 历史分析与演进边界
 
-下文保留原分析日期、代码行号与图件，属于当时基线的分析记录。代码入口的存在已经复核，旧报告的每条风险、规模数字和调用顺序没有重新验收。
-`current` 图表示生成时现状，`target` 图与“建议”“目标”“应”表述均为候选设计，不代表当前实现。复用结论前须检查对应代码与测试。
+以下保留原分析日期、代码行号和图件。图中现状对应当时的代码，演进建议与待验收事项仍需单独核对。
+
+<details>
+<summary>2026-08-21 的模块分析、图件与演进建议</summary>
 
 > 分析日期：2026-08-21
 > 分析范围：`server/apps/alerts/`，以及它直接依赖的 CMDB、SystemMgmt、JobMgmt、NodeMgmt、NATS、Celery、Redis 和 DuckDB 边界。
@@ -731,3 +779,5 @@ list、detail、create、update、add-alert 和 remove-alert 使用一致的团�
 - 自动处置：`action/engine.py`、`action/handlers/job.py`
 - 权限范围：`utils/permission_scope.py`
 - 定时任务：`tasks/tasks.py`
+
+</details>
