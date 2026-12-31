@@ -403,7 +403,7 @@ test('二级页面共用可回退到安全父页的返回语义', async () => {
   const conversationDetail = await readProjectFile('src/app/conversation/page.tsx');
 
   assert.match(providers, /<MobileNavigationProvider>/);
-  assert.match(navigation, /routeStackRef/);
+  assert.match(navigation, /routeHistoryRef/);
   assert.match(navigation, /router\.back\(\)/);
   assert.match(navigation, /router\.replace\(fallbackHref\)/);
   assert.match(navigation, /onBeforeBack\?\.\(\)/);
@@ -424,31 +424,47 @@ test('二级页面共用可回退到安全父页的返回语义', async () => {
 test('会话页 replace 补 session_id 时返回栈替换当前项而不是再推一层', async () => {
   const conversation = await readProjectFile('src/app/conversation/page.tsx');
   const navigation = await readProjectFile('src/navigation/mobile-back.tsx');
-  const { reduceMobileRouteStack, mobileRouteLocation } = await loadTsModule('src/navigation/route-stack.ts');
+  const {
+    EMPTY_MOBILE_ROUTE_HISTORY,
+    mobileRouteLocation,
+    reduceMobileRouteHistory,
+  } = await loadTsModule('src/navigation/route-stack.ts');
+
+  const sidebar = await readProjectFile('src/app/conversation/components/conversation-sidebar.tsx');
+  const { markNextMobileReplace, consumeMobileReplaceIntent } = await loadTsModule('src/navigation/replace-intent.ts');
 
   assert.match(conversation, /router\.replace\(newUrl\)/);
-  assert.match(navigation, /history\.replaceState/);
-  assert.match(navigation, /replace:\s*historyReplacePendingRef\.current/);
+  assert.match(conversation, /markNextMobileReplace\(newUrl\)/);
+  assert.match(sidebar, /markNextMobileReplace\(nextHref\)/);
+  assert.match(navigation, /markNextMobileReplace/);
+  assert.match(navigation, /consumeMobileReplaceIntent\(location\)/);
+  assert.doesNotMatch(navigation, /history\.pushState\s*=/);
+  assert.doesNotMatch(navigation, /history\.replaceState\s*=/);
+  assert.doesNotMatch(navigation, /historyReplacePendingRef/);
   assert.match(navigation, /useLayoutEffect/);
+
+  markNextMobileReplace('/conversation?session_id=session-1&bot_id=7');
+  assert.equal(consumeMobileReplaceIntent('/conversation?bot_id=7&session_id=session-1'), true);
+  assert.equal(consumeMobileReplaceIntent('/conversation?bot_id=7&session_id=session-1'), false);
 
   const workbench = mobileRouteLocation('/workbench');
   const withoutSession = mobileRouteLocation('/conversation', '?bot_id=7');
   const withSession = mobileRouteLocation('/conversation', '?bot_id=7&session_id=session-1');
 
-  let stack = reduceMobileRouteStack([], workbench, { popState: false });
-  stack = reduceMobileRouteStack(stack, withoutSession, { popState: false });
-  assert.deepEqual(stack, [workbench, withoutSession]);
+  let history = reduceMobileRouteHistory(EMPTY_MOBILE_ROUTE_HISTORY, workbench, { popState: false });
+  history = reduceMobileRouteHistory(history, withoutSession, { popState: false });
+  assert.deepEqual(history.entries.slice(0, history.index + 1), [workbench, withoutSession]);
 
-  stack = reduceMobileRouteStack(stack, withSession, { popState: false, replace: true });
-  assert.deepEqual(stack, [workbench, withSession]);
+  history = reduceMobileRouteHistory(history, withSession, { popState: false, replace: true });
+  assert.deepEqual(history.entries.slice(0, history.index + 1), [workbench, withSession]);
 
-  stack = reduceMobileRouteStack(stack, workbench, { popState: true });
-  assert.deepEqual(stack, [workbench]);
+  history = reduceMobileRouteHistory(history, workbench, { popState: true, popDirection: 'back' });
+  assert.deepEqual(history.entries.slice(0, history.index + 1), [workbench]);
 
-  let pushed = reduceMobileRouteStack([], workbench, { popState: false });
-  pushed = reduceMobileRouteStack(pushed, withoutSession, { popState: false });
-  pushed = reduceMobileRouteStack(pushed, withSession, { popState: false });
-  assert.deepEqual(pushed, [workbench, withoutSession, withSession]);
+  let pushed = reduceMobileRouteHistory(EMPTY_MOBILE_ROUTE_HISTORY, workbench, { popState: false });
+  pushed = reduceMobileRouteHistory(pushed, withoutSession, { popState: false });
+  pushed = reduceMobileRouteHistory(pushed, withSession, { popState: false });
+  assert.deepEqual(pushed.entries.slice(0, pushed.index + 1), [workbench, withoutSession, withSession]);
 });
 
 test('iOS 容器按路由启停 WKWebView 原生边缘返回手势', async () => {

@@ -14,11 +14,18 @@ import {
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { isTauriApp } from '@/utils/tauriFetch';
 import {
+  EMPTY_MOBILE_ROUTE_HISTORY,
   MOBILE_ROOT_ROUTES,
+  canMobileRouteHistoryGoBack,
   mobileRouteLocation,
   normalizeMobilePathname,
-  reduceMobileRouteStack,
+  reduceMobileRouteHistory,
+  type MobileRouteHistory,
 } from '@/navigation/route-stack';
+import {
+  consumeMobileReplaceIntent,
+  markNextMobileReplace,
+} from '@/navigation/replace-intent';
 
 interface MobileNavigationContextValue {
   back: (fallbackHref: string) => void;
@@ -47,13 +54,31 @@ function getPathname(href: string) {
   return href.split(/[?#]/, 1)[0] || '/';
 }
 
+const ROUTE_HISTORY_INDEX_KEY = '__bkMobileRouteIndex';
+
+function readStampedRouteHistoryIndex() {
+  if (typeof window === 'undefined') return null;
+  const state = window.history.state;
+  if (!state || typeof state !== 'object') return null;
+  const stamped = (state as Record<string, unknown>)[ROUTE_HISTORY_INDEX_KEY];
+  return typeof stamped === 'number' ? stamped : null;
+}
+
+function stampRouteHistoryIndex(index: number) {
+  if (typeof window === 'undefined') return;
+  const state = window.history.state;
+  const current = state && typeof state === 'object' ? state as Record<string, unknown> : {};
+  if (current[ROUTE_HISTORY_INDEX_KEY] === index) return;
+  window.history.replaceState({ ...current, [ROUTE_HISTORY_INDEX_KEY]: index }, '');
+}
+
 function MobileNavigationProviderInner({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const routeStackRef = useRef<string[]>([]);
+  const routeHistoryRef = useRef<MobileRouteHistory>(EMPTY_MOBILE_ROUTE_HISTORY);
   const popStatePendingRef = useRef(false);
-  const historyReplacePendingRef = useRef(false);
+  const popIndexRef = useRef<number | null>(null);
   const location = mobileRouteLocation(pathname, searchParams.toString() ? `?${searchParams.toString()}` : '');
 
   useEffect(() => {
@@ -79,44 +104,35 @@ function MobileNavigationProviderInner({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     const markPopState = () => {
       popStatePendingRef.current = true;
+      popIndexRef.current = readStampedRouteHistoryIndex();
     };
-    const originalPushState = history.pushState.bind(history);
-    const originalReplaceState = history.replaceState.bind(history);
-    history.pushState = ((...args: Parameters<History['pushState']>) => {
-      historyReplacePendingRef.current = false;
-      return originalPushState(...args);
-    }) as History['pushState'];
-    history.replaceState = ((...args: Parameters<History['replaceState']>) => {
-      historyReplacePendingRef.current = true;
-      return originalReplaceState(...args);
-    }) as History['replaceState'];
 
     window.addEventListener('popstate', markPopState);
     return () => {
       window.removeEventListener('popstate', markPopState);
-      history.pushState = originalPushState;
-      history.replaceState = originalReplaceState;
     };
   }, []);
 
-  useEffect(() => {
-    routeStackRef.current = reduceMobileRouteStack(routeStackRef.current, location, {
+  useLayoutEffect(() => {
+    routeHistoryRef.current = reduceMobileRouteHistory(routeHistoryRef.current, location, {
       popState: popStatePendingRef.current,
-      replace: historyReplacePendingRef.current,
+      popIndex: popStatePendingRef.current ? popIndexRef.current : null,
+      replace: consumeMobileReplaceIntent(location),
     });
     popStatePendingRef.current = false;
-    historyReplacePendingRef.current = false;
+    popIndexRef.current = null;
+    stampRouteHistoryIndex(routeHistoryRef.current.index);
   }, [location]);
 
   const back = useCallback((fallbackHref: string) => {
-    const stack = routeStackRef.current;
-    if (stack.length > 1) {
+    if (canMobileRouteHistoryGoBack(routeHistoryRef.current)) {
       router.back();
       return;
     }
 
     const fallbackPathname = getPathname(fallbackHref);
-    routeStackRef.current = [fallbackPathname];
+    routeHistoryRef.current = { entries: [fallbackPathname], index: 0 };
+    markNextMobileReplace(fallbackHref);
     router.replace(fallbackHref);
   }, [router]);
 

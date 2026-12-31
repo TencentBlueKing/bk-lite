@@ -15,6 +15,7 @@ import { getMobileSessions } from '@/api/bot';
 import { useAuth } from '@/context/auth';
 import { useSessionDeletion } from '@/app/conversation/hooks';
 import { buildConversationHref } from '@/utils/conversationRoute';
+import { markNextMobileReplace } from '@/navigation/replace-intent';
 import MobilePullToRefresh from '@/components/mobile-pull-to-refresh';
 import { formatSessionActivity } from '@/app/conversations/session-time';
 import {
@@ -187,10 +188,12 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
     const handleSessionDeleted = useCallback(async (session: SessionItem) => {
         if (session.session_id === currentSessionId && currentBotId) {
             onClose();
-            router.replace(buildConversationHref({
+            const nextHref = buildConversationHref({
                 botId: currentBotId,
                 nodeId: currentNodeId,
-            }));
+            });
+            markNextMobileReplace(nextHref);
+            router.replace(nextHref);
         }
 
         await fetchSessions();

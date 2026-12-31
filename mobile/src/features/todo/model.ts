@@ -88,8 +88,6 @@ export interface RelatedAlertItem {
 }
 
 export interface RelatedAlertsResult {
-  relatedCount: number;
-  maybeRelatedCount: number;
   items: RelatedAlertItem[];
 }
 
@@ -401,6 +399,10 @@ export function relatedMatchReasonKey(reason: string): RelatedMatchReasonKey | n
   return RELATED_MATCH_REASON_KEYS[reason as keyof typeof RELATED_MATCH_REASON_KEYS] ?? null;
 }
 
+export function isAlertPrimaryKey(id: unknown): id is number {
+  return typeof id === 'number' && Number.isInteger(id) && id > 0;
+}
+
 export function mapRelatedAlertItem(value: unknown): RelatedAlertItem {
   const item = asRecord(value);
   return {
@@ -416,12 +418,10 @@ export function mapRelatedAlertItem(value: unknown): RelatedAlertItem {
 
 export function mapRelatedAlertsResult(value: unknown): RelatedAlertsResult {
   const item = asRecord(value);
-  const items = Array.isArray(item.items) ? item.items.map(mapRelatedAlertItem) : [];
-  return {
-    relatedCount: asNumber(item.related_count),
-    maybeRelatedCount: asNumber(item.maybe_related_count),
-    items,
-  };
+  const items = Array.isArray(item.items)
+    ? item.items.map(mapRelatedAlertItem).filter((entry) => isAlertPrimaryKey(entry.id))
+    : [];
+  return { items };
 }
 
 export function groupRelatedAlerts(items: readonly RelatedAlertItem[]): RelatedAlertGroups {

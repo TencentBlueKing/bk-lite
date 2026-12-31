@@ -474,6 +474,7 @@ test('相关告警按 50 分分组，limit 为 20，原因可中英映射', asyn
   assert.match(relatedPanel, /todo\.detailForbidden/);
   assert.match(relatedPanel, /common\.retry/);
   assert.match(relatedPanel, /onOpen\(item\.id\)/);
+  assert.match(relatedPanel, /isAlertPrimaryKey\(item\.id\)/);
   assert.doesNotMatch(relatedPanel, /alert_id|alertId/);
   assert.doesNotMatch(`${detail}\n${relatedPanel}`, /\/monitor\/|\/assets\/|\/workbench\//);
 
@@ -506,10 +507,52 @@ test('相关告警按 50 分分组，limit 为 20，原因可中英映射', asyn
   assert.match(relatedPanel, /status === 'forbidden' \|\| status === 'missing'/);
 });
 
+test('相关告警缺少合法主键时丢弃该项，不能打开 id=0', async () => {
+  const {
+    isAlertPrimaryKey,
+    mapRelatedAlertItem,
+    mapRelatedAlertsResult,
+  } = await loadModel();
+  const relatedPanel = await readProjectFile('src/features/todo/related-alerts.tsx');
+  const detail = await readProjectFile('src/app/todo/alerts/detail/page.tsx');
+
+  assert.equal(isAlertPrimaryKey(11), true);
+  assert.equal(isAlertPrimaryKey(0), false);
+  assert.equal(isAlertPrimaryKey(-3), false);
+  assert.equal(isAlertPrimaryKey(1.5), false);
+  assert.equal(mapRelatedAlertItem({ alert_id: 'missing' }).id, 0);
+
+  const mapped = mapRelatedAlertsResult({
+    related_count: 2,
+    maybe_related_count: 2,
+    items: [
+      { alert_id: 'missing-id', title: 'no pk', similarity_score: 80 },
+      { id: 0, alert_id: 'zero', title: 'zero', similarity_score: 80 },
+      { id: -3, alert_id: 'neg', title: 'neg', similarity_score: 40 },
+      { id: 1.5, alert_id: 'frac', title: 'frac', similarity_score: 40 },
+      { id: 11, alert_id: 'A-11', title: 'ok', similarity_score: 80 },
+      { id: '12', alert_id: 'A-12', title: 'ok-str', similarity_score: 20 },
+    ],
+  });
+  assert.deepEqual(mapped.items.map((item) => item.id), [11, 12]);
+  assert.equal('relatedCount' in mapped, false);
+  assert.equal('maybeRelatedCount' in mapped, false);
+  assert.match(relatedPanel, /if \(!isAlertPrimaryKey\(item\.id\)\) return;/);
+  assert.match(detail, /if \(!isAlertPrimaryKey\(relatedId\)\) return;/);
+});
+
+function visibleRouteStack(history) {
+  return history.entries.slice(0, history.index + 1);
+}
+
 test('同页从告警 A 进入相关告警 B 会重置详情状态，返回栈按 query 回退', async () => {
   const detail = await readProjectFile('src/app/todo/alerts/detail/page.tsx');
   const relatedPanel = await readProjectFile('src/features/todo/related-alerts.tsx');
-  const { reduceMobileRouteStack, mobileRouteLocation } = await loadTsModule('src/navigation/route-stack.ts');
+  const {
+    EMPTY_MOBILE_ROUTE_HISTORY,
+    mobileRouteLocation,
+    reduceMobileRouteHistory,
+  } = await loadTsModule('src/navigation/route-stack.ts');
 
   assert.match(detail, /setActiveTab\('summary'\)/);
   assert.match(detail, /relatedRequest\.cancel\(\)/);
@@ -525,18 +568,94 @@ test('同页从告警 A 进入相关告警 B 会重置详情状态，返回栈�
   const alertB = mobileRouteLocation('/todo/alerts/detail', '?id=2');
   const alertC = mobileRouteLocation('/todo/alerts/detail', '?id=3');
 
-  let stack = reduceMobileRouteStack([], todo, { popState: false });
-  stack = reduceMobileRouteStack(stack, alertA, { popState: false });
-  stack = reduceMobileRouteStack(stack, alertB, { popState: false });
-  stack = reduceMobileRouteStack(stack, alertC, { popState: false });
-  assert.deepEqual(stack, [todo, alertA, alertB, alertC]);
+  let history = reduceMobileRouteHistory(EMPTY_MOBILE_ROUTE_HISTORY, todo, { popState: false });
+  history = reduceMobileRouteHistory(history, alertA, { popState: false });
+  history = reduceMobileRouteHistory(history, alertB, { popState: false });
+  history = reduceMobileRouteHistory(history, alertC, { popState: false });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA, alertB, alertC]);
 
-  stack = reduceMobileRouteStack(stack, alertB, { popState: true });
-  assert.deepEqual(stack, [todo, alertA, alertB]);
-  stack = reduceMobileRouteStack(stack, alertA, { popState: true });
-  assert.deepEqual(stack, [todo, alertA]);
-  stack = reduceMobileRouteStack(stack, todo, { popState: true });
-  assert.deepEqual(stack, [todo]);
+  history = reduceMobileRouteHistory(history, alertB, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA, alertB]);
+  history = reduceMobileRouteHistory(history, alertA, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA]);
+  history = reduceMobileRouteHistory(history, todo, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo]);
+
+  history = reduceMobileRouteHistory(EMPTY_MOBILE_ROUTE_HISTORY, todo, { popState: false });
+  history = reduceMobileRouteHistory(history, alertA, { popState: false });
+  history = reduceMobileRouteHistory(history, alertB, { popState: false });
+  history = reduceMobileRouteHistory(history, alertA, { popState: false });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA, alertB, alertA]);
+
+  history = reduceMobileRouteHistory(history, alertB, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA, alertB]);
+  history = reduceMobileRouteHistory(history, alertA, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA]);
+  history = reduceMobileRouteHistory(history, todo, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo]);
+});
+
+test('浏览器前进会沿保留的历史游标恢复返回栈', async () => {
+  const {
+    EMPTY_MOBILE_ROUTE_HISTORY,
+    canMobileRouteHistoryGoBack,
+    mobileRouteLocation,
+    reduceMobileRouteHistory,
+  } = await loadTsModule('src/navigation/route-stack.ts');
+  const navigation = await readProjectFile('src/navigation/mobile-back.tsx');
+
+  const todo = mobileRouteLocation('/todo');
+  const alertA = mobileRouteLocation('/todo/alerts/detail', '?id=1');
+  const alertB = mobileRouteLocation('/todo/alerts/detail', '?id=2');
+  const alertC = mobileRouteLocation('/todo/alerts/detail', '?id=3');
+
+  let history = reduceMobileRouteHistory(EMPTY_MOBILE_ROUTE_HISTORY, todo, { popState: false });
+  history = reduceMobileRouteHistory(history, alertA, { popState: false });
+  history = reduceMobileRouteHistory(history, alertB, { popState: false });
+  history = reduceMobileRouteHistory(history, alertA, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA]);
+  assert.deepEqual(history.entries, [todo, alertA, alertB]);
+  history = reduceMobileRouteHistory(history, alertB, { popState: true, popDirection: 'forward' });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA, alertB]);
+  assert.equal(canMobileRouteHistoryGoBack(history), true);
+  history = reduceMobileRouteHistory(history, alertA, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA]);
+  history = reduceMobileRouteHistory(history, todo, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo]);
+  assert.equal(canMobileRouteHistoryGoBack(history), false);
+
+  history = reduceMobileRouteHistory(EMPTY_MOBILE_ROUTE_HISTORY, todo, { popState: false });
+  history = reduceMobileRouteHistory(history, alertA, { popState: false });
+  history = reduceMobileRouteHistory(history, alertB, { popState: false });
+  history = reduceMobileRouteHistory(history, alertA, { popState: false });
+  history = reduceMobileRouteHistory(history, alertB, { popState: true, popIndex: 2 });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA, alertB]);
+  history = reduceMobileRouteHistory(history, alertA, { popState: true, popIndex: 3 });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA, alertB, alertA]);
+  history = reduceMobileRouteHistory(history, alertB, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA, alertB]);
+  history = reduceMobileRouteHistory(history, alertA, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA]);
+  history = reduceMobileRouteHistory(history, todo, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo]);
+
+  history = reduceMobileRouteHistory(EMPTY_MOBILE_ROUTE_HISTORY, todo, { popState: false });
+  history = reduceMobileRouteHistory(history, alertA, { popState: false });
+  history = reduceMobileRouteHistory(history, alertB, { popState: false });
+  history = reduceMobileRouteHistory(history, alertA, { popState: true, popDirection: 'back' });
+  history = reduceMobileRouteHistory(history, alertC, { popState: false });
+  assert.deepEqual(history.entries, [todo, alertA, alertC]);
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA, alertC]);
+  history = reduceMobileRouteHistory(history, alertA, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo, alertA]);
+  history = reduceMobileRouteHistory(history, todo, { popState: true, popDirection: 'back' });
+  assert.deepEqual(visibleRouteStack(history), [todo]);
+
+  assert.match(navigation, /canMobileRouteHistoryGoBack/);
+  assert.match(navigation, /reduceMobileRouteHistory/);
+  assert.match(navigation, /stampRouteHistoryIndex/);
+  assert.doesNotMatch(navigation, /history\.pushState\s*=/);
+  assert.doesNotMatch(navigation, /history\.replaceState\s*=/);
 });
 
 test('切告警时变更记录取消旧请求，处置中禁止相关跳转且回调不回写', async () => {
@@ -569,6 +688,9 @@ test('切告警时变更记录取消旧请求，处置中禁止相关跳转且�
   assert.match(detail, /const \[changeRequest\] = useState\(createLatestRequest\)/);
   assert.match(detail, /listAlertChanges\(targetId, signal\)/);
   assert.match(detail, /isStaleAlertScopedResponse/);
+  assert.match(detail, /listRelatedAlerts\(alert\.id, signal\)/);
+  assert.match(detail, /generation: relatedGenerationRef\.current, alertPk: currentIdRef\.current/);
+  assert.equal((detail.match(/isStaleAlertScopedResponse\(/g) || []).length, 4);
   assert.match(detail, /changeGenerationRef\.current \+= 1/);
   assert.match(detail, /changeRequest\.cancel\(\)/);
   assert.match(detail, /currentIdRef\.current/);

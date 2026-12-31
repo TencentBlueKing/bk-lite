@@ -21,6 +21,7 @@ import {
   formatAlertNotifyLabel,
   formatAlertObjectDisplay,
   INITIAL_ALERT_EVENT_PAGINATION_STATE,
+  isAlertPrimaryKey,
   isPermissionDenied,
   isStaleAlertScopedResponse,
   joinDisplayList,
@@ -190,16 +191,23 @@ function TodoAlertDetailContent() {
 
   const loadRelated = useCallback(async () => {
     if (!alert) return;
+    const requestAlertPk = currentIdRef.current;
     const generation = relatedGenerationRef.current;
     const signal = relatedRequest.start();
     setRelatedStatus('loading');
     try {
       const result = await listRelatedAlerts(alert.id, signal);
-      if (signal.aborted || generation !== relatedGenerationRef.current) return;
+      if (isStaleAlertScopedResponse(
+        { aborted: signal.aborted, generation, alertPk: requestAlertPk },
+        { generation: relatedGenerationRef.current, alertPk: currentIdRef.current },
+      )) return;
       setRelated(result);
       setRelatedStatus('ready');
     } catch (error) {
-      if (signal.aborted || generation !== relatedGenerationRef.current) return;
+      if (isStaleAlertScopedResponse(
+        { aborted: signal.aborted, generation, alertPk: requestAlertPk },
+        { generation: relatedGenerationRef.current, alertPk: currentIdRef.current },
+      )) return;
       setRelated(null);
       setRelatedStatus(relatedAlertSectionErrorKind(error));
     }
@@ -510,6 +518,7 @@ function TodoAlertDetailContent() {
             onRetry={() => void loadRelated()}
             onOpen={(relatedId) => {
               if (submitting) return;
+              if (!isAlertPrimaryKey(relatedId)) return;
               router.push(`/todo/alerts/detail?id=${relatedId}`);
             }}
           />

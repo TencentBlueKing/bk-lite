@@ -3,6 +3,7 @@
 import { MobileResult, MobileSkeleton } from '@/components/mobile-feedback';
 import {
   groupRelatedAlerts,
+  isAlertPrimaryKey,
   relatedMatchReasonKey,
   type AlertLevel,
   type RelatedAlertItem,
@@ -46,6 +47,7 @@ function RelatedAlertCard({
       disabled={disabled}
       onClick={() => {
         if (disabled) return;
+        if (!isAlertPrimaryKey(item.id)) return;
         onOpen(item.id);
       }}
     >
