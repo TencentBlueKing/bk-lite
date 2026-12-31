@@ -1,6 +1,13 @@
 """CMDB 测试共享 fixtures：可配置的 FakeGraphClient，用于驱动 `with GraphClient() as ag:` 服务逻辑。"""
 
+from pathlib import Path
+
 import pytest
+
+
+@pytest.fixture
+def stargazer_mock_path(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4] / "agents" / "stargazer"))
 
 
 class FakeGraphClient:
