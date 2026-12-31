@@ -34,6 +34,7 @@ from apps.patch_mgmt.services.requirement_decision import (
     DISPLAY_DECLINED,
     load_current_decisions,
     load_post_install_unknown_keys,
+    load_rebooted_install_host_ids,
     overlay_risk_compliance,
     windows_package_present,
 )
@@ -200,12 +201,19 @@ def _is_reboot_completed(target_id: int) -> bool:
     ).exists()
 
 
+_FAILED_REBOOT_STAGES = {"reboot_failed", "pending_confirmation"}
+
+
 class _RemediationIndex:
     """按创建时间倒序缓存候选治理任务与主机结果，避免逐 pair 查库。"""
 
     def __init__(self, tasks_newest_first: list[GovernanceTask], hosts: list[GovernanceTaskHost]):
         self._tasks = tasks_newest_first
         self._host_by_task_target = {(host.task_id, host.target_id): host for host in hosts}
+        install_task_ids = {task.id for task in tasks_newest_first if task.task_type == GovernanceTaskType.INSTALL}
+        self._rebooted_host_ids = load_rebooted_install_host_ids(
+            host for host in hosts if host.task_id in install_task_ids and host.stage == "pending_reboot" and host.boot_marker_before
+        )
 
     def latest(self, target_id: int, patch_id: int, task_type: str, statuses: tuple[str, ...]):
         return _latest_task_for_pair(
@@ -218,6 +226,24 @@ class _RemediationIndex:
         if task is None:
             return None
         return self._host_by_task_target.get((task.id, target_id))
+
+    def latest_ended(self, target_id: int, patch_id: int, task_type: str) -> GovernanceTask | None:
+        """最近一次对本机真正执行过并已结束的任务；本机被取消的不算，否则会盖掉更早的结果。"""
+        return _latest_task_for_pair(
+            (
+                task
+                for task in self._tasks
+                if task.task_type == task_type
+                and task.status in GovernanceTaskStatus.TERMINAL_STATES
+                and getattr(self.host(task, target_id), "stage", None) != "cancelled"
+            ),
+            target_id,
+            patch_id,
+        )
+
+    def awaits_reboot(self, install_host: GovernanceTaskHost) -> bool:
+        """确知安装后还没重启。没有启动标识的旧记录无从判断，不算确知。"""
+        return bool(install_host.boot_marker_before) and install_host.id not in self._rebooted_host_ids
 
 
 def _load_remediation_index(target_ids: list[int] | None) -> _RemediationIndex:
@@ -271,7 +297,7 @@ def _compute_remediation(
     if reboot_task:
         host = index.host(reboot_task, target_id)
         reboot_stage = host.stage if host else None
-        if reboot_stage == "reboot_failed":
+        if reboot_stage in _FAILED_REBOOT_STAGES:
             return RemediationStatus.FAILED
         return RemediationStatus.SCHEDULED if reboot_stage == "waiting" else "rebooting"
 
@@ -292,74 +318,53 @@ def _compute_remediation(
         GovernanceTaskType.VERIFY,
         (GovernanceTaskStatus.FAILED, GovernanceTaskStatus.PARTIAL_SUCCESS),
     )
-    latest_completed_install = index.latest(
-        target_id,
-        patch_id,
-        GovernanceTaskType.INSTALL,
-        (GovernanceTaskStatus.COMPLETED,),
-    )
+    install_task = index.latest_ended(target_id, patch_id, GovernanceTaskType.INSTALL)
     if failed_verify and _task_finished_after_evaluation(failed_verify, evaluated_at):
-        if not _task_finished_before(failed_verify, latest_completed_install):
+        verify_host = index.host(failed_verify, target_id)
+        host_verified = verify_host is not None and verify_host.stage == "completed"
+        if not host_verified and not _task_finished_before(failed_verify, install_task):
             return RemediationStatus.FAILED
 
-    failed_reboot = index.latest(
-        target_id,
-        patch_id,
-        GovernanceTaskType.REBOOT,
-        (GovernanceTaskStatus.FAILED, GovernanceTaskStatus.PARTIAL_SUCCESS),
-    )
-    if failed_reboot and _task_finished_after_evaluation(failed_reboot, evaluated_at):
-        reboot_host = index.host(failed_reboot, target_id)
-        if reboot_host and reboot_host.stage == "reboot_failed" and not _task_finished_before(failed_reboot, latest_completed_install):
-            return RemediationStatus.FAILED
+    # 批量重启的汇总状态可能是完成，这台机器是否失败看它自己的阶段。
+    ended_reboot = index.latest_ended(target_id, patch_id, GovernanceTaskType.REBOOT)
+    reboot_host = index.host(ended_reboot, target_id)
+    reboot_failed = bool(reboot_host and reboot_host.stage in _FAILED_REBOOT_STAGES and not _task_finished_before(ended_reboot, install_task))
+    if reboot_failed and _task_finished_after_evaluation(ended_reboot, evaluated_at):
+        return RemediationStatus.FAILED
 
-    # 已完成的安装任务按 host stage 推断下一步
-    install_task = index.latest(
-        target_id,
-        patch_id,
-        GovernanceTaskType.INSTALL,
-        (GovernanceTaskStatus.COMPLETED,),
-    )
-    if install_task and not _task_finished_after_evaluation(install_task, evaluated_at):
-        install_task = None
-    if install_task:
-        install_host = index.host(install_task, target_id)
-        if install_host:
-            if install_host.stage == "pending_reboot":
-                completed_reboot = index.latest(
-                    target_id,
-                    patch_id,
-                    GovernanceTaskType.REBOOT,
-                    (GovernanceTaskStatus.COMPLETED,),
-                )
-                completed_verify = index.latest(
-                    target_id,
-                    patch_id,
-                    GovernanceTaskType.VERIFY,
-                    (GovernanceTaskStatus.COMPLETED,),
-                )
-                if completed_reboot and completed_verify:
-                    reboot_host = index.host(completed_reboot, target_id)
-                    verify_host = index.host(completed_verify, target_id)
-                    install_finished = install_task.finished_at or install_task.created_at
-                    reboot_finished = completed_reboot.finished_at or completed_reboot.created_at
-                    verify_finished = completed_verify.finished_at or completed_verify.created_at
-                    if (
-                        reboot_host
-                        and reboot_host.stage == "completed"
-                        and verify_host
-                        and verify_host.stage == "completed"
-                        and reboot_finished >= install_finished
-                        and verify_finished >= reboot_finished
-                    ):
-                        return RemediationStatus.FIXED if compliance == RiskCompliance.SATISFIED else RemediationStatus.FAILED
-                return RemediationStatus.PENDING_REBOOT
-            elif install_host.stage == "failed":
-                # 安装失败
-                return RemediationStatus.FAILED
-            elif install_host.stage == "completed":
-                # 安装+验证已完成，快照仍未满足 -> 安装可能未生效
-                return RemediationStatus.FIXED if compliance == RiskCompliance.SATISFIED else RemediationStatus.FAILED
+    # 主机自己的阶段决定这台机器的下一步。
+    install_host = index.host(install_task, target_id)
+    if install_host and not _task_finished_after_evaluation(install_task, evaluated_at):
+        # 新评估会取代更早的安装结果，但不能取消确实还没做的重启。
+        if install_host.stage == "pending_reboot" and index.awaits_reboot(install_host):
+            return RemediationStatus.FAILED if reboot_failed else RemediationStatus.PENDING_REBOOT
+        install_host = None
+    if install_host:
+        if install_host.stage == "pending_reboot":
+            finished_statuses = (GovernanceTaskStatus.COMPLETED, GovernanceTaskStatus.PARTIAL_SUCCESS)
+            completed_reboot = index.latest(target_id, patch_id, GovernanceTaskType.REBOOT, finished_statuses)
+            completed_verify = index.latest(target_id, patch_id, GovernanceTaskType.VERIFY, finished_statuses)
+            if completed_reboot and completed_verify:
+                reboot_host = index.host(completed_reboot, target_id)
+                verify_host = index.host(completed_verify, target_id)
+                install_finished = install_task.finished_at or install_task.created_at
+                reboot_finished = completed_reboot.finished_at or completed_reboot.created_at
+                verify_finished = completed_verify.finished_at or completed_verify.created_at
+                if (
+                    reboot_host
+                    and reboot_host.stage == "completed"
+                    and verify_host
+                    and verify_host.stage == "completed"
+                    and reboot_finished >= install_finished
+                    and verify_finished >= reboot_finished
+                ):
+                    return RemediationStatus.FIXED if compliance == RiskCompliance.SATISFIED else RemediationStatus.FAILED
+            return RemediationStatus.PENDING_REBOOT
+        if install_host.stage in {"failed", "pending_confirmation"}:
+            return RemediationStatus.FAILED
+        if install_host.stage == "completed":
+            # 安装+验证已完成，快照仍未满足 -> 安装可能未生效
+            return RemediationStatus.FIXED if compliance == RiskCompliance.SATISFIED else RemediationStatus.FAILED
     if compliance == RiskCompliance.SATISFIED:
         return RemediationStatus.FIXED
     return RemediationStatus.UNPLANNED

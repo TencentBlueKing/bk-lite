@@ -63,11 +63,11 @@ const jobMenus: MenuItem[] = [
 ];
 
 describe('console chrome layout resolve', () => {
-  it('defaults unknown storage values to classic', () => {
+  it('defaults unknown storage values to app-top', () => {
     expect(normalizeConsoleChromeLayout('app-top')).toBe('app-top');
     expect(normalizeConsoleChromeLayout('classic')).toBe('classic');
-    expect(normalizeConsoleChromeLayout('side')).toBe('classic');
-    expect(normalizeConsoleChromeLayout(null)).toBe('classic');
+    expect(normalizeConsoleChromeLayout('side')).toBe('app-top');
+    expect(normalizeConsoleChromeLayout(null)).toBe('app-top');
   });
 
   it('forces classic chrome on exception routes', () => {
