@@ -34,7 +34,10 @@ def _deadline(host, *, now=None):
         current = now or timezone.now()
         if task.execution_mode == "window" and task.execution_window_end and task.execution_window_end > current:
             return None
-        return host.created_at + timedelta(seconds=DISPATCH_TIMEOUT)
+        started = host.created_at
+        if task.parent_task_id and host.last_heartbeat_at and host.last_heartbeat_at > started:
+            started = host.last_heartbeat_at
+        return started + timedelta(seconds=DISPATCH_TIMEOUT)
     if host.stage in {"scanning", "installing", "rebooting"}:
         if host.stage_deadline_at:
             return host.stage_deadline_at

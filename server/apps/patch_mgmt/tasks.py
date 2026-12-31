@@ -553,6 +553,11 @@ def _defer_or_fail_busy_host(task, target_id: int) -> None:
         # 安装最长可以超过派发时限，后续重启和验证要一直等到主机空出来。
         can_wait = GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="waiting").exists()
     if can_wait:
+        if is_follow_up:
+            GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="waiting").update(
+                last_heartbeat_at=now,
+                updated_at=now,
+            )
         soft_limit, hard_limit = get_host_task_limits(task.task_type)
         execute_governance_host.apply_async(
             args=[task.id, target_id],
@@ -677,7 +682,10 @@ def watch_governance_timeouts() -> None:
             host = GovernanceTaskHost.objects.select_for_update().select_related("task").get(pk=host_id)
             if host.stage != "waiting":
                 continue
-            if host.task.parent_task_id and host_execution_blocked(host.task, host.target_id):
+            if host.task.parent_task_id and (
+                host_execution_blocked(host.task, host.target_id)
+                or (host.last_heartbeat_at and host.last_heartbeat_at > now - timedelta(seconds=DISPATCH_TIMEOUT))
+            ):
                 continue
             host.stage = "failed"
             host.stage_color = "error"
