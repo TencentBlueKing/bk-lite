@@ -1,7 +1,7 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import contract from '../../../../../../specs/changes/alert-rule-types/field-operator-test-matrix.json';
+import contract from '../../../../../../server/apps/alerts/tests/fixtures/field-operator-test-matrix.json';
 import MatchRule from '../../(pages)/settings/components/matchRule';
 import { operatorTranslation, ruleFields, type RuleScope } from '../../utils/multivalueRules';
 import alarmZh from '../../locales/zh.json';

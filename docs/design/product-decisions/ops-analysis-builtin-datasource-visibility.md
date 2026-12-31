@@ -1,7 +1,6 @@
 # 运营分析内置数据源可见性产品决策记忆
 
 - 最近更新：2026-08-20
-- 当前规格：`specs/changes/ops-analysis-builtin-datasource-org-visibility/spec.md`
 
 ## 产品定位
 
@@ -44,4 +43,3 @@
 
 - 用户于 2026-08-20 确认：内置源组织可空且空 = 全员；前端只开放改组织；敏感源可收白名单；改名单仅超管；内置画布本期不做。
 - 对照实现：数据源已允许内置只 PATCH `groups`，但初始化写 Default、列表/取数不认空名单、前端内置只能查看且组织必填。
-- `specs/changes/ops-analysis-builtin-datasource-org-visibility/spec.md`

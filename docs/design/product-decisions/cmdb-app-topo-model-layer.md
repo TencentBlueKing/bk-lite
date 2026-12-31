@@ -1,7 +1,6 @@
 # CMDB 应用拓扑模型层级产品决策记忆
 
 - 最近更新：2026-08-28
-- 当前规格：`specs/changes/cmdb-app-topo-model-layer/spec.md`
 
 ## 产品定位
 
@@ -40,4 +39,3 @@
 ## 决策来源
 
 - 用户于 2026-08-28 确认：模型字段 + 初始化默认值、页面单选、Excel 导入支持；并批准开始实现。
-- `specs/changes/cmdb-app-topo-model-layer/spec.md`

@@ -1,6 +1,5 @@
 """CMDB 查询期补齐云区域显示名。
 
-对照 specs/changes/alert-cmdb-cloud-display/spec.md U1–U19、S6、S15。
 """
 
 import logging

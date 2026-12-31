@@ -35,5 +35,4 @@ OpenAPI、NATS、Stargazer 与相邻模块。节点 ID 会在图库重建或数�
 - PG 与图无跨库事务；发布依赖协调备份、幂等断点清洗与 verify。
 - UUID 唯一性由图索引、应用不变量与 verify 共同保证；不宣称图库级唯一约束。
 
-详细范围与验收见 `specs/changes/cmdb-instance-uuid/spec.md` 与
-`docs/operations/cmdb-instance-uuid-cutover.md`。
+迁移范围与验收见[切换手册](../operations/cmdb-instance-uuid-cutover.md)。

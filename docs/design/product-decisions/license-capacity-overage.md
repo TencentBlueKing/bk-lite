@@ -1,7 +1,6 @@
 # 许可容量超额产品决策记忆
 
 - 最近更新：2026-10-14
-- 当前规格：`specs/changes/license-capacity-overage/spec.md`
 
 ## 产品定位
 

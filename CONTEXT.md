@@ -1,6 +1,6 @@
 # BK-Lite Shared Context
 
-本文件只维护跨模块共享术语。业务规则、验收和运行边界读取 `specs/capabilities/`；难以回滚的决定读取 `docs/adr/`。
+本文件只维护跨模块共享术语。产品决策见 `docs/design/product-decisions/`，架构见 `docs/ard/`，工程约束见 `docs/engineering/`；难以回滚的决定读取 `docs/adr/`。
 
 ## Canonical terms
 
@@ -76,9 +76,7 @@
 - **主机机器类型**：主机实例对自己所在机器的分类，取值为虚拟机、物理服务器或未知；未知是尚未识别时的默认分类。_Avoid_：把它写成物理服务器模型上的字段，把它当成 vCenter 虚拟机。
 - **物理服务器**：CMDB 中的硬件配置项。主机机器类型取值为「物理服务器」只说明这台主机跑在物理硬件上，不等于已经存在一条物理服务器实例。_Avoid_：物理机模型、把机器类型取值当成关联本身。
 - **主机与物理服务器同一体**：机器类型为物理服务器的主机，和对应物理服务器实例是同一台机器的操作系统视图与硬件视图，二者 1:1。_Avoid_：运行于、一台物理服务器挂多台主机、用这条边表达虚拟机到宿主机。
-- **Capability contract**：`specs/capabilities/<capability>.md` 中长期有效的业务、验收、架构和运行约束。
-- **Change spec**：`specs/changes/<feature>/spec.md` 中跨会话的变更意图、实现决定和测试接缝。
-- **Ticket**：仅在 change 超出一个上下文窗口时创建的可独立验证纵向切片。
+- **ARD**：由代码、配置和测试反推的架构设计文档，描述已实现的模块职责、边界和数据流。
 - **Grill**：对模糊、跨域或难回滚问题逐问收敛的显式工作流；不是日常改动的默认前置。
 - **Incident 负责人**：`Incident.operator` 中对该 Incident 具有管理职责的用户。_Avoid_：Incident 管理员、群管理员。
 - **Incident 当前期望成员**：Incident 当前负责人和协作人去重后的集合；它描述本地协作关系，不等同于外部 IM 群的实际成员集合。_Avoid_：群成员、组织成员。

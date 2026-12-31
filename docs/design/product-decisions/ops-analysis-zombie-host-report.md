@@ -1,7 +1,6 @@
 # 运营分析僵尸机报表产品决策记忆
 
 - 最近更新：2026-09-09
-- 当前规格：`specs/changes/ops-analysis-zombie-host-report/spec.md`
 - 现场前置配置：`docs/operations/zombie-host-report-prerequisites.md`
 
 ## 产品定位
@@ -59,4 +58,3 @@
 
 - 用户于 2026-09-09 确认：主机网卡入包；Windows+Linux 成功登录；时间默认 7 天可改；Report 呈现；白名单与 100 台上限无异议。同日改口：筛选改为应用系统维度并去掉主机筛选；默认阈值改为闲机口径，不再用客户初始化数字。
 - 对照：客户 WeOps 僵尸机 SQL（CMDB + Influx 主机指标 + DataInsight Windows 登录）；`get_host_resource_top` 不做历史均值峰值；Flow 盘未选设备不退回全量；运营分析报表构建器已支持 table + 统一筛选。
-- `specs/changes/ops-analysis-zombie-host-report/spec.md`

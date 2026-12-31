@@ -6,4 +6,4 @@ Status: accepted
 
 曾考虑让其他消费方指向某一条通知渠道来复用它的映射。这条路要求先有通知渠道，也无法在同一个实例上同时保留不同的匹配方式，所以没有采用。
 
-当前规则见 `specs/capabilities/im-account-association.md`。拆分迁移的逆向执行不把字段合并回渠道。功能已经使用后，回退以迁移前的数据库备份为准，后续修正向前新增迁移。
+当前规则见 `docs/design/product-decisions/im-account-association.md`。拆分迁移的逆向执行不把字段合并回渠道。功能已经使用后，回退以迁移前的数据库备份为准，后续修正向前新增迁移。

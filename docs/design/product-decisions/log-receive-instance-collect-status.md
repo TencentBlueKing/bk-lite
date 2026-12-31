@@ -1,7 +1,6 @@
 # 日志接收实例采集状态产品决策记忆
 
 - 最近更新：2026-12-08
-- 当前规格：`specs/changes/log-receive-instance-collect-status/spec.md`
 
 ## 产品定位
 

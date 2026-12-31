@@ -1,6 +1,6 @@
 # CMDB 配置采集凭据协议指引实施计划
 
-> 依据：`specs/changes/cmdb-collection-credential-guidance/spec.md`
+> 依据：[历史记录 cmdb-collection-credential-guidance](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/cmdb-collection-credential-guidance/spec.md)
 
 **目标：** 通过“凭据 `?`”统一说明插件真实协议，并修复 InfluxDB、云平台与私有平台当前表单和采集下发不一致的问题。
 

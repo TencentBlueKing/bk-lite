@@ -3,7 +3,7 @@
 - 适用版本：企业版
 - 平台：飞书、企业微信自建应用
 - 数据要求：仅使用专用测试租户、测试企业、测试应用和测试人员
-- 设计基线：[企业版 Incident 一键拉群完整设计](../superpowers/specs/2026-07-30-enterprise-incident-im-group-design.md)
+- 设计基线：[企业版 Incident 一键拉群完整设计](../design/product-decisions/incident-im-collaboration.md)
 
 ## 1. 验收边界
 

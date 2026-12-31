@@ -1,8 +1,6 @@
 # 告警归属与值班产品决策记忆
 
 - 最近更新：2026-09-03
-- 当前规格：`specs/changes/alert-ownership-oncall-split/spec.md`
-- 相关规格：`specs/changes/alert-superuser-pending-reassign/spec.md`
 
 ## 产品定位
 
@@ -46,5 +44,4 @@
 ## 决策来源
 
 - 2026-08-26 告警中心组织与用户约束评审：选定模型 B，确认「我的告警」跨组织、全路径可跨组织分派、转派交班 / 升级加签。
-- 规格：`specs/changes/alert-ownership-oncall-split/spec.md`。
-- 2026-09-03：平台超级用户可转派待响应告警；已认领后不豁免；认领/关闭/事故不动。规格：`specs/changes/alert-superuser-pending-reassign/spec.md`。
+- 2026-09-03：平台超级用户可转派待响应告警；已认领后不豁免；认领/关闭/事故不动。规格：[历史记录 alert-superuser-pending-reassign](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/alert-superuser-pending-reassign/spec.md)。

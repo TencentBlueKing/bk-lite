@@ -1,7 +1,6 @@
 # CMDB 数据治理产品决策记忆
 
 - 最近更新：2026-11-12
-- 当前规格：`specs/changes/cmdb-governance-duplicate-island/spec.md`
 
 ## 产品定位
 

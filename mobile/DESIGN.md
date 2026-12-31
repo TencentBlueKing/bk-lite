@@ -1,6 +1,6 @@
 # BK-Lite Mobile Design
 
-> 本文约束 BK-Lite Mobile 的视觉、交互、响应式、内容与可访问性体验。业务能力及领域规则以 `PRODUCT.md`、`CONTEXT.md` 和 `specs/capabilities/` 为准；代码规范与验证命令以 `specs/capabilities/frontend-engineering.md`、`specs/capabilities/engineering-quality.md` 和 `DEVELOP.md` 为准。
+> 本文约束 BK-Lite Mobile 的视觉、交互、响应式、内容与可访问性体验。业务能力及领域规则以 `PRODUCT.md`、`CONTEXT.md` 和 `docs/design/product-decisions/` 为准；代码规范与验证命令以 `docs/engineering/frontend-engineering.md`、`docs/engineering/engineering-quality.md` 和 `DEVELOP.md` 为准。
 
 ## 0. 文档职责与用语
 

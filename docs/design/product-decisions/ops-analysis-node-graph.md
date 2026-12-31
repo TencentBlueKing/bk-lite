@@ -1,7 +1,6 @@
 # 运营分析通信关系图产品决策记忆
 
 - 最近更新：2026-09-03
-- 当前规格：`specs/changes/ops-analysis-node-graph/spec.md`
 
 ## 产品定位
 

@@ -1,14 +1,14 @@
 # APM 数据面产品决策记忆
 
 - 最近更新：2026-11-10
-- 当前规格：[APM NATS / VictoriaTraces 数据面](../../../specs/changes/apm-nats-vt-pipeline/spec.md)、[聚合层变更](../../../specs/changes/observability-aggregate-metrics/spec.md)
+- 当前规格：[APM NATS / VictoriaTraces 数据面](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/apm-nats-vt-pipeline/spec.md)、[聚合层变更](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/observability-aggregate-metrics/spec.md)
 
 ## 产品定位
 
 APM 数据面是与 Django 控制面解耦的运行期链路。调用链明细写入 VictoriaTraces。入口 RED
 与可用性 SLO 允许读独立聚合库，明细、策略、慢请求、Apdex、延迟 SLO、下钻与拓扑仍以
 VictoriaTraces 为准。目标契约见 [ADR 0011](../../adr/0011-apm-rum-aggregate-metrics-store.md)，
-落地见[聚合层变更](../../../specs/changes/observability-aggregate-metrics/spec.md)，当前尚未部署。
+落地见[聚合层变更](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/observability-aggregate-metrics/spec.md)，当前尚未部署。
 产品交付硬契约与自有组件；生产底层依赖服务的流水线与编排由运维负责。
 
 ## 已确认范围

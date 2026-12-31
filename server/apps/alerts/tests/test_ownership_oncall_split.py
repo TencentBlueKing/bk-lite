@@ -1,6 +1,5 @@
 """告警归属与值班分离：组织列表、我的告警、跨组织分派。
 
-对照 specs/changes/alert-ownership-oncall-split/spec.md。
 """
 
 from unittest.mock import patch

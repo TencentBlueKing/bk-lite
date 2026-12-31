@@ -26,7 +26,7 @@ GET /openapi/v1/monitor/metrics/history?monitor_obj_id=1&metric=cpu_usage&start=
 
 `GET /openapi/v1/monitor/metrics/trend` 已移除，旧地址返回 404。使用上面的历史接口取数，在调用方计算斜率、阈值和报告明细。网关不接收 `lookback_days`、`horizon_days`、`threshold` 或 `report`。
 
-OpsPilot 普通问答和附件报告都按当前用户权限读取历史。默认回看 14 天，按默认预算每 2 小时取样一次，预测未来 7 天。普通问答按分区统计变化方向，报告保留风险明细和缺数清单。样本不足时标为未知。具体计算和限制见[趋势分析说明](../../../../specs/changes/openapi-governance/spec.md#5趋势调用方与退役)。
+OpsPilot 普通问答和附件报告都按当前用户权限读取历史。默认回看 14 天，按默认预算每 2 小时取样一次，预测未来 7 天。普通问答按分区统计变化方向，报告保留风险明细和缺数清单。样本不足时标为未知。具体计算和限制见[趋势分析说明](../../../../docs/openapi-gateway/openapi-gateway.md#趋势调用方与退役)。
 
 发布时通过 `batch_init` 中的 `init_opspilot_builtin_openapi_token` 同步内置令牌。同步更新名单和密钥哈希，保留启用状态及过期时间。使用自定义授权名单的调用方须将历史查询加入名单，并改用新请求和响应结构。
 

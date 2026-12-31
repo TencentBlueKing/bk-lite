@@ -1,7 +1,7 @@
 # 系统管理 · 凭据仓库产品决策记忆
 
 - 最近更新：2026-11-20
-- 当前规格：本文件；实现边界见 `specs/capabilities/legacy-ard-modules-system-mgmt.md` §4.2
+- 当前规格：本文件；实现边界见 [历史记录 legacy-ard-modules-system-mgmt · legacy-ard-modules-system-mgmt](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/capabilities/legacy-ard-modules-system-mgmt.md) §4.2
 
 ## 产品定位
 

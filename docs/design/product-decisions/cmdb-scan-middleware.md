@@ -1,8 +1,7 @@
 # CMDB 扫描中间件产品决策记忆
 
 - 最近更新：2026-10-28
-- 当前规格：`specs/changes/cmdb-scan-middleware/spec.md`（发现本体已被三阶段扫描替代）
-- 替代规格：`specs/changes/cmdb-scan-progressive-discovery/spec.md`
+- 替代规格：[历史记录 cmdb-scan-progressive-discovery](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/cmdb-scan-progressive-discovery/spec.md)
 
 ## 产品定位
 

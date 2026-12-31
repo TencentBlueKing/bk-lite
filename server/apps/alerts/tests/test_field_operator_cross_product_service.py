@@ -34,7 +34,7 @@ from apps.alerts.views.strategy import AlarmStrategyModelViewSet
 from apps.system_mgmt.models.user import User
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
-CONTRACT = json.loads((Path(__file__).resolve().parents[4] / "specs/changes/alert-rule-types/field-operator-test-matrix.json").read_text())
+CONTRACT = json.loads((Path(__file__).resolve().parent / "fixtures/field-operator-test-matrix.json").read_text())
 SCOPES = {"correlation": "event", "shield": "event", "enrichment": "event", "assignment": "alert", "action": "alert"}
 CASES = [(scope, key, op) for scope, context in SCOPES.items() for key, ops in CONTRACT[context].items() for op in ops]
 CASE_IDS = ["-".join(case) for case in CASES]

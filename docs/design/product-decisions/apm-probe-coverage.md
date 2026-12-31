@@ -1,7 +1,6 @@
 # APM 探针覆盖产品决策记忆
 
 - 最近更新：2026-11-10
-- 当前规格：`specs/changes/apm-probe-coverage/spec.md`。已交付的 Linux .NET 见 `specs/changes/apm-dotnet-probe/spec.md`，制品发布见 `docs/operations/apm-probe-artifact-release.md`。
 
 ## 产品定位
 
@@ -34,7 +33,7 @@ APM 探针按 OpenTelemetry 官方探针补齐。一种探针钉一个版本，T
 
 - 全部 ARM / ARM64 探针制品与接入说明。
 - macOS 探针包。
-- .NET 的 Alpine / musl 仍按 `specs/changes/apm-dotnet-probe/spec.md` 后置，本决定不把它提前。
+- .NET 的 Alpine / musl 仍按 [历史记录 apm-dotnet-probe](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/apm-dotnet-probe/spec.md) 后置，本决定不把它提前。
 - Rust、Kotlin。上游把 Trace 标成 Stable 之前不钉版本。
 - PHP 的 Windows 包、ZTS、PHP Distro。Kubernetes Operator 注入。OBI 的容器和集群运行方式。OBI 仍只承诺指定的 Go `net/http` 进程。
 - 指标、日志、Profiles。
@@ -45,8 +44,8 @@ APM 探针按 OpenTelemetry 官方探针补齐。一种探针钉一个版本，T
 
 ## 已替代决策
 
-- 「.NET ARM64 作为企业版后置」（`specs/changes/apm-dotnet-probe/spec.md` 原出范围）：2026-11-03 改为全部 APM 探针的 ARM 都先不做，不单指 .NET，也不绑定企业版。
-- 「.NET 第一版不做 Windows / .NET Framework」（`specs/changes/apm-dotnet-probe/spec.md`）：2026-11-04 由探针补齐规格承接 Windows 制品。Linux glibc 制品契约不改。
+- 「.NET ARM64 作为企业版后置」（[历史记录 apm-dotnet-probe](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/apm-dotnet-probe/spec.md) 原出范围）：2026-11-03 改为全部 APM 探针的 ARM 都先不做，不单指 .NET，也不绑定企业版。
+- 「.NET 第一版不做 Windows / .NET Framework」（[历史记录 apm-dotnet-probe](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/apm-dotnet-probe/spec.md)）：2026-11-04 由探针补齐规格承接 Windows 制品。Linux glibc 制品契约不改。
 - 「eBPF 作为 Go 语言探针的一种」：2026-11-04 改为打开现有 eBPF 卡片，验收范围收在指定的 Go 进程。
 - 「接入页保留不可点击的自建 Collector 与 Kubernetes Operator 卡片」：2026-11-06 改为 Collector 生成转发片段，Operator 从接入页拿掉。
 - 「PHP 8.1–8.4 的同一份离线包都含 Laravel」：2026-11-10 改为 8.1–8.5。Laravel 10.50.4 和 11.57.1 被 Composer 安全公告拦截，8.1 只保留 Symfony 6.4、Slim 和 Guzzle。Laravel 从 8.2 起。

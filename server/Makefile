@@ -121,13 +121,14 @@ test-db:
 
 # CMDB e2e 字段漂移报告 —— 扫描 fixtures 跟 model schema 字段对齐
 # 用法:make e2e-drift-report(默认 markdown 到 stdout)
-#      make e2e-drift-report-fmt(写文件到 apps/cmdb/tests/e2e/drift_report.md)
-E2E_DRIFT_OUTPUT ?= apps/cmdb/tests/e2e/drift_report.md
+#      make e2e-drift-report-fmt(写文件到 tmp/drift_report.md)
+E2E_DRIFT_OUTPUT ?= tmp/drift_report.md
 e2e-drift-report:
 	uv run python -m apps.cmdb.tests.e2e.utils.drift_report --format markdown
 
 e2e-drift-report-fmt:
-	uv run python -m apps.cmdb.tests.e2e.utils.drift_report --format markdown --output $(E2E_DRIFT_OUTPUT)
+	@mkdir -p "$$(dirname "$(E2E_DRIFT_OUTPUT)")"
+	uv run python -m apps.cmdb.tests.e2e.utils.drift_report --format markdown --output "$(E2E_DRIFT_OUTPUT)"
 
 # 字段漂移报告对应的测试(2 tests)
 e2e-drift-report-test:

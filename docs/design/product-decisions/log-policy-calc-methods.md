@@ -1,7 +1,6 @@
 # 日志策略计算方式产品决策记忆
 
 - 最近更新：2026-10-29
-- 当前规格：`specs/changes/log-policy-condition-levels/spec.md`（implemented，2026-10-29）；场景回归 `specs/changes/log-policy-scenario-fit/spec.md`（implemented，2026-10-29）；阈值阶梯 `specs/changes/log-policy-level-ladder/spec.md`（implemented，2026-10-29）；计算方式第二批 `specs/changes/log-policy-calc-catalog/spec.md`（implemented，2026-10-27）；第一批 `specs/changes/log-policy-calc-methods/spec.md`（implemented）
 
 ## 产品定位
 
@@ -27,7 +26,7 @@
 
 ## 阈值阶梯
 
-规格：`specs/changes/log-policy-level-ladder/spec.md`。
+规格：[历史记录 log-policy-level-ladder](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/log-policy-level-ladder/spec.md)。
 
 - 条件内 `thresholds: [{level, value}]`，1～3 档，运算符共用。级别只有 warning、error、critical。`value` 镜像最轻一档，供旧读法使用。
 - 比较运算符 `>` `>=` `<` `<=` 才允许多档，并且必须按级别严格单调。`=` `!=` `in` `nin` 以及非数值比较只允许一档。
@@ -85,4 +84,4 @@
 
 2026-10-27 CTeam 需求 p398_715 两轮分析：第一轮按需求原文落地速率 / 变化量 / 试算 / 样本回跳；第二轮产品复核要求按客户场景对照竞品（Datadog Log Monitor / Change Alert、Elastic Custom & Log Threshold、Grafana Loki、Splunk 告警、阿里云 SLS）尽量补齐，并以 VictoriaLogs LogsQL 原生 `count_uniq / quantile / count() if / sum_len` 为落法依据。
 2026-10-29 产品复核「APM / 日志策略是否照搬监控」：聚合自动恢复与速率单位两项待确认按推荐方案拍板，其余为 MVP 建议项一并落入 `log-policy-scenario-fit`。
-2026-10-29 产品确认日志聚合条件改成「条件卡 + 级别表」：常规条件按行填档，前置条件的数字留在卡上。规格 `specs/changes/log-policy-condition-levels/spec.md`。
+2026-10-29 产品确认日志聚合条件改成「条件卡 + 级别表」：常规条件按行填档，前置条件的数字留在卡上。规格 [历史记录 log-policy-condition-levels](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/log-policy-condition-levels/spec.md)。

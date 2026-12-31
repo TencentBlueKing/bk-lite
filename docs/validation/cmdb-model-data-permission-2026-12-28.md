@@ -2,9 +2,7 @@
 
 > 执行日期：2026-12-28
 >
-> 规格：`specs/changes/cmdb-model-data-permission/spec.md`
 >
-> 测试方案：`specs/changes/cmdb-model-data-permission/test-plan.md`
 >
 > 分支：`fix/p398_1313-model-data-permission`，基于 `upstream/master` `dc23818928802bf70c073637c272b9aef61444e7`
 >

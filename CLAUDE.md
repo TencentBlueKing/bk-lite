@@ -7,15 +7,13 @@
 | 内容 | 位置 |
 |---|---|
 | 领域术语与产品取舍 | `CONTEXT.md`、`PRODUCT.md` |
-| 长期业务与工程事实 | `specs/capabilities/` |
-| 后端编码与高风险规则 | `specs/capabilities/backend-engineering.md` |
-| 安全、可靠性与质量红线 | `specs/capabilities/{platform-security,platform-reliability,engineering-quality}.md` |
-| 对外 API 暴露与网关规范 | `specs/capabilities/openapi-gateway.md` |
-| 当前跨会话变更 | `specs/changes/<feature>/spec.md` |
-| UI 与组件约定 | `DESIGN.md`、`web/DESIGN.md`、`web/COMPONENT_GOVERNANCE.md` |
+| 当前架构与业务事实 | `docs/ard/README.md`、`docs/ard/overview.md`、`docs/ard/modules/` |
+| 后端编码与高风险规则 | `docs/engineering/backend-engineering.md` |
+| 安全、可靠性与质量红线 | `docs/engineering/{platform-security,platform-reliability,engineering-quality}.md` |
+| 对外 API 暴露与网关规范 | `docs/openapi-gateway/openapi-gateway.md` |
+| UI 与组件约定 | `docs/engineering/frontend-engineering.md`、`web/DESIGN.md`、`web/COMPONENT_GOVERNANCE.md` |
 | 开发、验证与运行命令 | `DEVELOP.md` |
 | Server 启动顺序与依赖边界 | `docs/operations/server-startup-dependencies.md` |
-| Server 模块架构、数据流与使用指引 | `docs/design-docs/agent-architecture-evidence.md` |
 | 长期架构决定 | `docs/adr/` |
 | Agent 工作流与技能清单 | `docs/agents/` |
 | 发布记录 | `docs/changelog/` |
@@ -25,65 +23,45 @@
 | 对外 API 接入 | `docs/openapi-gateway/` |
 
 按任务读取相关入口，并以当前代码、配置和测试为最终证据。修改 `server/` 或
-`agents/` 前，按影响范围阅读后端工程、安全、可靠性和质量 capability；只读取
+`agents/` 前，按影响范围阅读后端工程、安全、可靠性和质量规则；只读取
 本次任务相关章节。
 
 ## 文档落点
 
-新文档只写入下表。禁止在仓库根目录、`server/apps/**/docs/notes/`、`docs/superpowers/` 或源码目录新建计划、评审、设计或说明。
+先判断是否需要长期保留。任务步骤、临时方案和日常评审默认留在对话，不自动创建 spec、计划或 ticket 文件。需要说明现状时，从代码、配置和测试反推 ARD，注明证据；未实现的想法不得写成现有能力。
 
 | 要写的内容 | 落点 |
 |---|---|
-| 共享术语 | 改 `CONTEXT.md`，不另建 glossary |
-| 长期能力、验收、运行边界 | `specs/capabilities/` |
-| 跨会话变更 | `specs/changes/<feature>/spec.md`，ticket 只按 `docs/agents/issue-tracker.md` |
+| 共享术语 | `CONTEXT.md` |
+| 架构导航、全局结构 | `docs/ard/README.md`、`docs/ard/overview.md` |
+| 模块职责、调用链、数据流、运行边界 | `docs/ard/modules/<slug>.md` |
+| ARD 配图与源文件 | `docs/ard/diagrams/` |
+| 工程、安全、可靠性、质量规则 | `docs/engineering/` |
 | 难回滚取舍 | `docs/adr/` |
 | 已确认的产品决策 | `docs/design/product-decisions/` |
-| 模块架构、调用链、数据流 | `docs/design-docs/` |
 | 部署、发布、排障、热更新 | `docs/operations/` |
-| 评审、审计、排查记录 | `docs/reviews/<topic>/` |
+| 必需且明确要求留存的评审、审计、排查 | `docs/reviews/<topic>/` |
 | 现网或真机验证 | `docs/validation/` |
-| 网关接入说明 | `docs/openapi-gateway/` |
+| 网关规则与接入说明 | `docs/openapi-gateway/` |
 | 单个模块的接口清单 | `server/apps/<app>/docs/open_api.md` |
-| 测试写法 | 只改 `server/docs/testing-guide.md` |
+| 测试写法 | `server/docs/testing-guide.md` |
 | 发布记录 | `docs/changelog/` |
 
-- 插件 guide、`deploy/` 里随部署单元阅读的说明、包 README，以及只解释紧邻源码的短说明，留在原目录。
-- 被该包代码或 README 引用的包内文档留在包内，例如 `agents/stargazer/docs/`。
-- `docs/superpowers/` 与 `openspec/` 只读，不再新增 plan、design、proposal、verification。
-- 一次变更最多一份主 spec。证据和评审放进 `docs/reviews/<topic>/` 或该 change 目录，不在应用下再建 `docs/notes/`。
+- 不在仓库根目录、源码目录或 `server/apps/**/docs/notes/` 新建计划、评审、设计或说明。
+- `specs/`、`openspec/`、`docs/superpowers/`、`docs/design-docs/` 已退出工作流，不再读写为事实源，也不创建替代性的 spec/ticket 目录。
+- 插件 guide、部署单元说明、包 README、被包代码或 README 引用的包内文档，以及只解释紧邻源码的短说明，留在原目录。
+- 仅更新本次实际变化的长期事实，不要求每次任务产出文档，不做 sync/archive 仪式。
 
-## 工作风格：pstack / poteto mode
+## 工作风格：pstack / poteto-mode
 
-仓库已 vendored pstack 到 `.agents/skills/`（清单见 `docs/agents/skills.md`）。
-默认按本节执行；需要完整风格或 playbook 细节时显式 `/poteto-mode`。只认这一个入口，
-不再另立流程。
+软件开发任务默认使用已安装的 pstack `poteto-mode`。开始时读取其 `SKILL.md` 和插件根目录 `CODEX.md`，再按任务选择 playbook；`/poteto-mode` 等同显式调用 `$poteto-mode`。仓库内 `.claude/skills/poteto-mode/` 是 vendored 入口，技能清单与运行时适配见 `docs/agents/skills.md`。不另设快速路径或 Grill 交付链。
 
-- **任务路由**：先按 `poteto-mode` 的 playbook 归类（Investigation / Bug fix /
-  Perf issue / Feature / Refactoring / Prototype / Babysit / Shipping /
-  Multi-phase），把该 playbook 的步骤作为最初 todo；不做的步骤留一行
-  `skip: <原因>`。
-- **回复**：短句、结论先行；每条判断同句带证据，或标注「实测 / 推断 / 猜测」；
-  不编造链接、文件、提交或未跑过的验证。
-- **先定形状再写代码**：先写清数据形状和承载它的结构（状态机、表、注册表、
-  reducer、边界），再动实现。
-- **最小改动**：先删后加，不为假想未来预留抽象、兼容层或重复防线。
-- **验证到真实产物**：不以「能编译」当验收；多步工作拆成可独立验证的单元，
-  逐个验证后再进入下一个。
-- **子代理**：默认后台运行，给文件路径而不是粘贴全文；子代理结论由主线程复核后
-  再对外表述。
-- **自主性**：可逆工作直接推进；force-push 共享分支、部署、删数据、对外发消息
-  先确认。
-
-## 变更与规格
-
-- 跨会话、跨模块或难回滚的变更，一份主 spec 放 `specs/changes/<feature>/spec.md`；
-  长期能力契约更新到 `specs/capabilities/`。
-- 完成后只更新实际变化的 capability、必要 ADR 和 change 状态，不做
-  sync/archive 仪式（见 `docs/adr/0001`）。
-- `openspec/` 只是历史 change 的存放位置，整体只读。仍在维护的条目
-  （如 `isolate-celery-workload-runtime`）继续以其中 `design.md`、`tasks.md` 为
-  真相源，并保持 `openspec validate` 通过。新变更不再新建 `openspec/changes/`。
+- **任务路由**：以当前加载的 `poteto-mode` playbook 为初始 todo；不做的步骤留一行 `skip: <原因>`。工具不可用时说明限制，不虚构工具或运行结果。
+- **回复**：中文短句、结论先行；判断同句带证据，或标注「实测 / 推断 / 猜测」。不编造链接、文件、提交或未跑过的验证。
+- **先定形状再实现**：先说明数据形状和承载结构，再写代码。先删后加，不为假想未来保留抽象、兼容层或重复防线。
+- **验证真实产物**：多步工作拆成可独立验证的单元，逐个验证；编译通过不能代替行为验证。
+- **子代理**：按任务授权、宿主能力和所选技能使用。并发写入用隔离工作树，传精确路径和范围；主线程复核结论后再对外表述。
+- **授权边界**：可逆且在范围内的本地工作直接推进。提交、推送、创建或修改 Issue/PR 必须在用户授权范围内。force-push 共享分支、部署、删数据、对外发消息先确认；已有明确授权不重复询问。技能中的自动外发或收口步骤不扩张授权。
 
 ## Web UI 硬约束
 
@@ -126,11 +104,11 @@
 - 凭据只由环境注入，不提交或记录 `.env`、keystore、token。
 - 数据库访问使用 Django ORM，禁止 raw SQL、`.raw()`、`RawSQL`、`cursor.execute`。
 - `server/apps/<app>/` 引入日志统一用 `from apps.core.logger import {app_name}_logger as logger`（见 `server/apps/core/logger.py`），禁止 `loguru` 或就地 `logging.getLogger`。
-- 生产日志遵守 `specs/capabilities/backend-engineering.md` §8：使用稳定模板和惰性参数；INFO 只记录生命周期、终态或有界汇总，逐项/阶段信息放 DEBUG；一个失败只由一个边界持有 traceback ERROR，并带关联 ID、`failed_stage`、`error_type`。
+- 生产日志遵守 `docs/engineering/backend-engineering.md` §8：使用稳定模板和惰性参数；INFO 只记录生命周期、终态或有界汇总，逐项/阶段信息放 DEBUG；一个失败只由一个边界持有 traceback ERROR，并带关联 ID、`failed_stage`、`error_type`。
 - 生产日志和 stdout 不得包含凭据、payload、响应正文或其他无界对象；不可记录的值直接省略，不以截断凭据作为脱敏。常驻 Server/Agent 禁用 `print`，仅明确面向人的 CLI、诊断脚本和测试可使用 stdout。
 - 修改日志须补行为回归测试：验证模板与独立参数、完整格式化输出、单一 traceback 所有权和敏感哨兵不泄露，并同时锁定原返回值、异常身份、状态与协议契约。
 - 非关键、可重建的外部资源失败不得阻断服务启动。
-- 新增对外 API 一律经 OpenAPI 网关暴露（内部函数用 `@openapi_expose`，外部服务写 KV 注册表），不得新增散落的 `open_api` 端点或对外端口；暴露端点必须附双租户测试并登记。见 `specs/capabilities/openapi-gateway.md`。
+- 新增对外 API 一律经 OpenAPI 网关暴露（内部函数用 `@openapi_expose`，外部服务写 KV 注册表），不得新增散落的 `open_api` 端点或对外端口；暴露端点必须附双租户测试并登记。见 `docs/openapi-gateway/openapi-gateway.md`。
 - 向目标主机下发或执行操作必须有资源边界、幂等/回滚和相应测试。
 - Web 改动优先复用 Ant Design、现有组件和真实页面用例；共享抽象必须已有多个真实使用方。
   视觉与布局细则见上文「Web UI 硬约束」，勿每次通读 `web/DESIGN.md`。
@@ -148,6 +126,8 @@
 修改前核对相关事实，修改后运行与影响范围匹配的新鲜验证。无法运行或遇到基线失败时，保留原始证据并明确说明。
 
 ## PR 提交规范
+
+本节仅在用户已授权 Issue/PR 交付时执行。日常本地任务不自动创建 Issue、提交或推送。
 
 - **禁止直推 `master`**：不要直接向 `master` 推送提交，`master` 只通过 PR 合入。
 - **从 fork 提 PR**：在 fork 仓库的分支上开发，向主仓库（上游）的 `master` 提交 PR。

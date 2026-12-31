@@ -2,7 +2,6 @@
 
 > 执行日期：2026-12-24
 >
-> 规格：`specs/changes/alert-itsm-ticket/spec.md`
 >
 > 分支：`feature_windyzhao`
 >
@@ -120,4 +119,4 @@
 - `server/apps/alerts/itsm/integration.py`：同一网关判断、探测沿用旧令牌、保存后改绑 `AlertItsmTicket.instance_id`。
 - `server/apps/alerts/tests/test_itsm_client.py`：A1 到 A8。
 - `server/apps/alerts/tests/test_itsm_integration_views.py`：B1 到 B18。
-- `specs/changes/alert-itsm-ticket/spec.md`：同一网关改路径和回环 CA 主机名校验。
+- [历史记录 alert-itsm-ticket](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/alert-itsm-ticket/spec.md)：同一网关改路径和回环 CA 主机名校验。

@@ -1,6 +1,5 @@
 """云资源变化事件的 Webhook 边界。
 
-对照 specs/changes/alert-cloud-resource-events/implementation.md 第 7 节：
 固定报文进现有按源 webhook，核对回执和入库字段。CMDB 在查询边界替身。
 """
 

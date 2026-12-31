@@ -2,7 +2,6 @@
 
 > 执行日期：2026-12-23
 >
-> 规格：`specs/changes/alert-notification-template-all-channels/spec.md`
 >
 > 分支：`feat/alert-notification-template-all-channels`
 >

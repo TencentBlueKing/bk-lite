@@ -1,8 +1,8 @@
 # BK-Lite OpenAPI 接口编写指引规范
 
 本文是新增或修改 BK-Lite 内部对外接口的代码级入口，按当前统一网关实现编写。
-长期契约以 [OpenAPI capability](../../../../specs/capabilities/openapi-gateway.md) 和
-[统一网关设计冻结清单](../../../../specs/changes/openapi-unified-gateway/design.md) 为准；
+长期契约以 [网关规则](../../../../docs/openapi-gateway/openapi-gateway.md) 和
+[统一网关设计冻结清单](../../../../docs/openapi-gateway/openapi-gateway.md#对外契约冻结清单) 为准；
 外部独立 HTTP 服务的注册和部署见 [接入指南](../../../../docs/openapi-gateway/onboarding.md)。
 本文不要求新增校验框架或业务抽象，优先复用现有服务函数和权限逻辑。
 
@@ -37,11 +37,9 @@ from rest_framework import serializers
 
 from apps.core.openapi.serializers import OpenAPIRequestSerializer, PaginatedRequestSerializer
 
-
 class ApplicationQuerySerializer(PaginatedRequestSerializer):
     published_examples = [{"keyword": "store", "page": 1, "page_size": 20}]
     keyword = serializers.CharField(required=False, default="", allow_blank=True, max_length=128, help_text="应用名或标识，忽略大小写的包含匹配")
-
 
 class ApplicationCreateSerializer(OpenAPIRequestSerializer):
     published_examples = [{"application_id": "store", "name": "商城"}]
@@ -65,14 +63,12 @@ class ApplicationCreateSerializer(OpenAPIRequestSerializer):
 ```python
 from apps.core.openapi.serializers import PageResponseSerializer
 
-
 class ApplicationResponseSerializer(serializers.Serializer):
     published_examples = [{"id": "11111111-1111-4111-8111-111111111111", "application_id": "store", "name": "商城", "description": ""}]
     id = serializers.UUIDField(help_text="应用记录 UUID")
     application_id = serializers.CharField(max_length=128, help_text="应用标识")
     name = serializers.CharField(max_length=128, help_text="应用名称")
     description = serializers.CharField(allow_blank=True, max_length=512, help_text="应用说明，未填写时为空串")
-
 
 class ApplicationPageResponseSerializer(PageResponseSerializer):
     published_examples = [{"count": 0, "page": 1, "page_size": 20, "items": []}]
@@ -110,7 +106,6 @@ from apps.core.openapi.decorators import openapi_expose
 
 # 从本 app 的 openapi_serializers 导入上一节四个类。
 
-
 @openapi_expose(
     path="apm/applications",
     method="GET",
@@ -123,7 +118,6 @@ from apps.core.openapi.decorators import openapi_expose
 )
 def openapi_list_applications(page=1, page_size=20, keyword="", *, team=None, user_info=None):
     return list_applications(team=team, page=page, page_size=page_size, keyword=keyword)
-
 
 @openapi_expose(
     path="apm/applications",

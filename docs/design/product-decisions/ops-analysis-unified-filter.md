@@ -1,8 +1,7 @@
 # 运营分析统一筛选产品决策记忆
 
 - 最近更新：2026-10-30
-- 当前规格：`specs/changes/ops-analysis-string-param-multiple/spec.md`
-- 前序规格（已实现，类型表达已被当前规格修正）：`specs/changes/ops-analysis-unified-filter-string-list/spec.md`
+- 前序规格（已实现，类型表达已被当前规格修正）：[历史记录 ops-analysis-unified-filter-string-list](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/ops-analysis-unified-filter-string-list/spec.md)
 
 ## 产品定位
 
@@ -50,4 +49,3 @@
 
 - 用户于 2026-08-21 grill 确认：删 `stringList`；多选仅在现有参数输入配置；两处生产齿轮入口；旧数据迁移；关多选取第一个。
 - 对照：`stringList` + filter 保存失败、设置页类型下拉与真实多选入口错位。
-- `specs/changes/ops-analysis-string-param-multiple/spec.md`
