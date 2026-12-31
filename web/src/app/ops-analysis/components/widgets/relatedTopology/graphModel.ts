@@ -132,7 +132,7 @@ export function relatedNodeCardAppearance(
         ...base,
         fill: chrome.unmappedFill,
         stroke: node.isCenter ? base.stroke : chrome.unmappedStroke,
-        strokeDasharray: node.isCenter ? undefined : '4 3',
+        strokeDasharray: node.isCenter ? 'none' : '4 3',
       },
     };
   }
@@ -143,6 +143,7 @@ export function relatedNodeCardAppearance(
     body: {
       ...base,
       ...(alertCardStroke(node.alertCount, node.maxLevel) || {}),
+      strokeDasharray: 'none',
     },
   };
 }
@@ -165,8 +166,12 @@ export function buildRelatedTopologyGraph(
   const centerId = String(payload.center_inst_uuid || '');
   const nodes = new Map<string, RelatedTopologyGraphNode>();
   const edges: RelatedTopologyGraphEdge[] = [];
+  const nodeDepths = new Map<string, number>();
   const srcRoot = asTree(payload.src_result);
   const dstRoot = asTree(payload.dst_result);
+  if (centerId) {
+    nodeDepths.set(centerId, 0);
+  }
 
   const ensureNode = (treeNode: RelatedTopologyTreeNode): string | null => {
     const id = String(treeNode.inst_uuid || '');
@@ -196,7 +201,7 @@ export function buildRelatedTopologyGraph(
   const walk = (
     treeNode: RelatedTopologyTreeNode | null,
     depth: number,
-    direction: -1 | 1,
+    side: 'src' | 'dst',
     parentId: string | null,
   ) => {
     if (!treeNode) {
@@ -206,29 +211,37 @@ export function buildRelatedTopologyGraph(
     if (!id) {
       return;
     }
+    const direction = side === 'src' ? 1 : -1;
     const node = nodes.get(id);
-    if (node && (id !== centerId || depth === 0)) {
+    if (node && id === centerId) {
+      node.x = 0;
+      node.y = 0;
+    } else if (
+      node
+      && (!nodeDepths.has(id) || depth < nodeDepths.get(id)!)
+    ) {
       node.x = direction * HORIZONTAL_GAP * depth;
+      nodeDepths.set(id, depth);
     }
     if (parentId && parentId !== id) {
-      const edgeId = `${parentId}->${id}:${direction}:${edges.length}`;
+      const edgeId = `${parentId}->${id}:${side}:${edges.length}`;
       edges.push({
         id: edgeId,
-        source: direction === -1 ? parentId : id,
-        target: direction === -1 ? id : parentId,
+        source: side === 'src' ? parentId : id,
+        target: side === 'src' ? id : parentId,
         label: resolveAssociationLabel(treeNode.asst_name, treeNode.asst_id, t),
       });
     }
     (treeNode.children || []).forEach((child) =>
-      walk(child, depth + 1, direction, id),
+      walk(child, depth + 1, side, id),
     );
   };
 
   if (srcRoot) {
-    walk(srcRoot, 0, -1, null);
+    walk(srcRoot, 0, 'src', null);
   }
   if (dstRoot) {
-    walk(dstRoot, 0, 1, null);
+    walk(dstRoot, 0, 'dst', null);
   }
 
   const positioned = layoutColumns(Array.from(nodes.values()), centerId, edges);

@@ -72,7 +72,7 @@ export const RELATED_TOPOLOGY_DEFAULT_CHROME: RelatedTopologyGraphChrome = {
   unmappedStroke: RELATED_TOPOLOGY_UNMAPPED_STROKE,
   labelFill: 'var(--color-text-1)',
   subFill: 'var(--color-text-3)',
-  edgeStroke: 'var(--color-border-2)',
+  edgeStroke: 'var(--color-border-3)',
   edgeStrokeWidth: RELATED_TOPOLOGY_VISUAL.edge.strokeWidth,
   edgeLabelFill: 'var(--color-text-2)',
   edgeLabelRectFill: RELATED_TOPOLOGY_EDGE_LABEL_RECT_FILL,
@@ -114,6 +114,20 @@ export const relatedTopologyGraphChrome = (
   mode === 'screen-dark'
     ? RELATED_TOPOLOGY_SCREEN_DARK_CHROME
     : RELATED_TOPOLOGY_DEFAULT_CHROME;
+
+export const RELATED_TOPOLOGY_EDGE_Z_INDEX = 11;
+
+export const RELATED_TOPOLOGY_EDGE_MARKER = {
+  name: 'block',
+  width: 10,
+  height: 8,
+} as const;
+
+export const relatedTopologyEdgeMarker = (stroke: string) => ({
+  ...RELATED_TOPOLOGY_EDGE_MARKER,
+  fill: stroke,
+  stroke,
+});
 
 export const RELATED_TOPOLOGY_CANVAS_STYLE = {
   background: 'var(--color-bg-1)',

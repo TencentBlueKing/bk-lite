@@ -16,7 +16,8 @@ import {
   alertBadgeFill,
   relatedNodeCardAppearance,
 } from './graphModel';
-import type { RelatedTopologyGraphModel } from './types';
+import type { RelatedTopologyGraphModel, RelatedTopologyGraphNode } from './types';
+import RelatedTopologyDetailPanel from './detailPanel';
 import { canvasBoxChanged, readStableCanvasBox } from './canvasSize';
 import {
   NAME_TOOLTIP_ESTIMATE_HEIGHT,
@@ -26,7 +27,9 @@ import {
 import { isScreenChartThemeMode, type OpsChartThemeMode } from '@/app/ops-analysis/utils/chartTheme';
 import {
   relatedTopologyCanvasStyle,
+  relatedTopologyEdgeMarker,
   relatedTopologyGraphChrome,
+  RELATED_TOPOLOGY_EDGE_Z_INDEX,
   RELATED_TOPOLOGY_VISUAL,
 } from './visual';
 
@@ -104,6 +107,7 @@ const ensureNodeRegistered = () => {
           height: NODE_HEIGHT,
           rx: 6,
           ry: 6,
+          cursor: 'pointer',
           ...RELATED_TOPOLOGY_VISUAL.card.defaultBody,
         },
         image: {
@@ -111,6 +115,7 @@ const ensureNodeRegistered = () => {
           height: ICON_SIZE,
           x: ICON_X,
           y: ICON_Y,
+          cursor: 'pointer',
         },
         label1: {
           refX: 0.28,
@@ -125,6 +130,7 @@ const ensureNodeRegistered = () => {
           fontSize: 16,
           fontWeight: 600,
           fill: RELATED_TOPOLOGY_VISUAL.card.label.fill,
+          cursor: 'pointer',
         },
         label2: {
           refX: 0.28,
@@ -138,6 +144,7 @@ const ensureNodeRegistered = () => {
           textVerticalAnchor: 'middle',
           fontSize: 12,
           fill: RELATED_TOPOLOGY_VISUAL.card.label.subFill,
+          cursor: 'pointer',
         },
         badge: {
           cx: NODE_WIDTH - 2,
@@ -147,6 +154,7 @@ const ensureNodeRegistered = () => {
           stroke: RELATED_TOPOLOGY_VISUAL.card.defaultBody.fill,
           strokeWidth: 2,
           opacity: 0,
+          cursor: 'pointer',
         },
         badgeText: {
           refX: NODE_WIDTH - 2,
@@ -157,6 +165,7 @@ const ensureNodeRegistered = () => {
           textAnchor: 'middle',
           textVerticalAnchor: 'middle',
           opacity: 0,
+          cursor: 'pointer',
         },
       },
     },
@@ -167,12 +176,56 @@ const ensureNodeRegistered = () => {
 interface RelatedTopologyGraphViewProps {
   model: RelatedTopologyGraphModel;
   chartThemeMode?: OpsChartThemeMode;
+  shareMode?: boolean;
   onRefresh?: () => void;
 }
+
+const relatedNodeHighlighted = (
+  node: RelatedTopologyGraphNode,
+  selectedId: string | null,
+) => (selectedId ? node.id === selectedId : node.isCenter);
+
+const applyRelatedNodeSelection = (
+  graph: Graph,
+  nodes: RelatedTopologyGraphNode[],
+  chrome: ReturnType<typeof relatedTopologyGraphChrome>,
+  selectedId: string | null,
+) => {
+  nodes.forEach((item) => {
+    const cell = graph.getCellById(item.id);
+    if (!cell || typeof cell.setAttrs !== 'function') {
+      return;
+    }
+    const node = {
+      ...item,
+      isCenter: relatedNodeHighlighted(item, selectedId),
+    };
+    const appearance = relatedNodeCardAppearance(node, chrome);
+    cell.setAttrs({
+      body: {
+        ...appearance.body,
+        strokeDasharray: appearance.body.strokeDasharray === '4 3' ? '4 3' : 'none',
+        cursor: 'pointer',
+      },
+      badge: {
+        opacity: appearance.badge ? 1 : 0,
+        fill: alertBadgeFill(item.maxLevel),
+        stroke: String(appearance.body.fill || chrome.cardDefaultBody.fill),
+        cursor: 'pointer',
+      },
+      badgeText: {
+        opacity: appearance.badge ? 1 : 0,
+        text: appearance.badge || '',
+        cursor: 'pointer',
+      },
+    });
+  });
+};
 
 const RelatedTopologyGraphView = ({
   model,
   chartThemeMode,
+  shareMode = false,
   onRefresh,
 }: RelatedTopologyGraphViewProps) => {
   const { t } = useTranslation();
@@ -181,6 +234,8 @@ const RelatedTopologyGraphView = ({
   const shellRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const graphRef = useRef<Graph | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [nameTooltip, setNameTooltip] = useState<{
     nodeId: string;
     name: string;
@@ -188,6 +243,8 @@ const RelatedTopologyGraphView = ({
     x: number;
     y: number;
   } | null>(null);
+  selectedIdRef.current = selectedId;
+  const selected = model.nodes.find((node) => node.id === selectedId) || null;
 
   const zoomBy = (delta: number) => {
     const graph = graphRef.current;
@@ -274,45 +331,57 @@ const RelatedTopologyGraphView = ({
       graph.on('blank:mouseenter', () => setNameTooltip(null));
       graph.on('scale', refreshNameTooltip);
       graph.on('translate', refreshNameTooltip);
+      graph.on('node:click', ({ node }: { node: { id: string } }) => {
+        setSelectedId(node.id);
+      });
+      graph.on('blank:click', () => setSelectedId(null));
       graph.addNodes(
-        model.nodes.map((node) => {
+        model.nodes.map((item) => {
+          const node = {
+            ...item,
+            isCenter: relatedNodeHighlighted(item, selectedIdRef.current),
+          };
           const appearance = relatedNodeCardAppearance(node, chrome);
-          const icon = getIconUrl({ model_id: node.modelId, icn: '' });
-          const typeLabel = node.modelName || node.modelId || '';
+          const icon = getIconUrl({ model_id: item.modelId, icn: '' });
+          const typeLabel = item.modelName || item.modelId || '';
           return {
-            id: node.id,
+            id: item.id,
             shape: NODE_SHAPE,
             zIndex: 10,
             width: NODE_WIDTH,
             height: NODE_HEIGHT,
-            x: node.x,
-            y: node.y,
+            x: item.x,
+            y: item.y,
             data: {
-              name: node.name,
+              name: item.name,
               typeLabel,
             },
             attrs: {
               body: {
                 width: NODE_WIDTH,
                 height: NODE_HEIGHT,
+                cursor: 'pointer',
                 ...appearance.body,
+                strokeDasharray: appearance.body.strokeDasharray === '4 3' ? '4 3' : 'none',
               },
               image: {
                 'xlink:href': icon,
                 href: icon,
               },
-              tooltip1: { text: node.name },
-              label1: { text: node.name, title: node.name, fill: chrome.labelFill },
+              tooltip1: { text: item.name },
+              label1: { text: item.name, title: item.name, fill: chrome.labelFill },
               tooltip2: { text: typeLabel },
               label2: { text: typeLabel, title: typeLabel, fill: chrome.subFill },
               badge: {
                 opacity: appearance.badge ? 1 : 0,
-                fill: alertBadgeFill(node.maxLevel),
+                fill: alertBadgeFill(item.maxLevel),
                 stroke: String(appearance.body.fill || chrome.cardDefaultBody.fill),
+                cursor: 'pointer',
               },
               badgeText: {
                 opacity: appearance.badge ? 1 : 0,
                 text: appearance.badge || '',
+                cursor: 'pointer',
               },
             },
           };
@@ -323,17 +392,13 @@ const RelatedTopologyGraphView = ({
           id: edge.id,
           source: edge.source,
           target: edge.target,
+          zIndex: RELATED_TOPOLOGY_EDGE_Z_INDEX,
           connector: { name: 'normal' },
           attrs: {
             line: {
               stroke: chrome.edgeStroke,
               strokeWidth: chrome.edgeStrokeWidth,
-              targetMarker: {
-                name: 'classic',
-                size: 6,
-                fill: chrome.edgeStroke,
-                stroke: 'none',
-              },
+              targetMarker: relatedTopologyEdgeMarker(chrome.edgeStroke),
             },
           },
           labels: edge.label
@@ -360,6 +425,7 @@ const RelatedTopologyGraphView = ({
       );
       graph.zoomToFit(FIT_VIEW_OPTIONS);
       graphRef.current = graph;
+      applyRelatedNodeSelection(graph, model.nodes, chrome, selectedIdRef.current);
     };
 
     mount();
@@ -385,6 +451,20 @@ const RelatedTopologyGraphView = ({
       graphRef.current = null;
     };
   }, [model, chartThemeMode]);
+
+  useEffect(() => {
+    if (selectedId && !model.nodes.some((node) => node.id === selectedId)) {
+      setSelectedId(null);
+    }
+  }, [model.nodes, selectedId]);
+
+  useEffect(() => {
+    const graph = graphRef.current;
+    if (!graph) {
+      return;
+    }
+    applyRelatedNodeSelection(graph, model.nodes, chrome, selectedId);
+  }, [chrome, model.nodes, selectedId]);
 
   return (
     <div
@@ -431,6 +511,14 @@ const RelatedTopologyGraphView = ({
           ) : null}
         </div>
       </div>
+      {selected ? (
+        <RelatedTopologyDetailPanel
+          node={selected}
+          shareMode={shareMode}
+          chartThemeMode={chartThemeMode}
+          onClose={() => setSelectedId(null)}
+        />
+      ) : null}
     </div>
   );
 };

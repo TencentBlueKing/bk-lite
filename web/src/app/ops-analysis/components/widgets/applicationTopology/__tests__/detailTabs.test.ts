@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   hostHasProcessAlerts,
   resolveApplicationTopologyDetailTab,
+  resolveApplicationTopologyDetailTabLabelKey,
   resolveApplicationTopologyDetailTabs,
   resolveProcessAlertTarget,
 } from '../detailPanel';
@@ -70,6 +71,20 @@ describe('application topology detail tabs', () => {
     expect(hostHasProcessAlerts({ ...host, processes: [], processOverflow: 0 })).toBe(false);
     expect(hostHasProcessAlerts({ ...host, monitorId: '' })).toBe(false);
     expect(hostHasProcessAlerts({ ...host, layer: 'service' })).toBe(false);
+  });
+
+  it('labels the alerts tab as host alerts when process alerts are also shown', () => {
+    expect(resolveApplicationTopologyDetailTabLabelKey(
+      'alerts',
+      ['cmdb', 'monitor', 'alerts', 'processAlerts'],
+    )).toBe('dashboard.applicationTopologyHostAlertTab');
+  });
+
+  it('labels the alerts tab as generic alerts when process alerts are absent', () => {
+    expect(resolveApplicationTopologyDetailTabLabelKey(
+      'alerts',
+      ['cmdb', 'monitor', 'alerts'],
+    )).toBe('dashboard.applicationTopologyAlertTab');
   });
 
   it('scopes one process by its instance id and every process by the host', () => {
