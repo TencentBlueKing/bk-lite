@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const page = readFileSync(resolve(here, '../page.tsx'), 'utf8');
+const landing = readFileSync(resolve(here, '../landing.tsx'), 'utf8');
 const style = readFileSync(resolve(here, '../index.module.scss'), 'utf8');
 
 describe('asset search result surface', () => {
@@ -27,5 +28,33 @@ describe('asset search result surface', () => {
     expect(page).toContain('className="w-60 max-w-full"');
     expect(page).not.toContain('enterButton');
     expect(page).not.toContain('!w-80');
+  });
+
+  it('aligns followed asset name, model, and organization as columns', () => {
+    const listItems = style.slice(
+      style.indexOf('.followedList {'),
+      style.indexOf('.followedEmptyState {'),
+    );
+    const row = style.slice(
+      style.indexOf('.followedAssetRow,'),
+      style.indexOf('.followedAssetName {'),
+    );
+    const org = style.slice(
+      style.indexOf('.followedAssetOrg {'),
+      style.indexOf('.assetIcon {'),
+    );
+    expect(listItems).toMatch(
+      /grid-template-columns:\s*28px minmax\(6em,\s*240px\) minmax\(48px,\s*164px\) minmax\(72px,\s*1fr\) max-content/,
+    );
+    expect(style).toMatch(/\.followedItem \{[\s\S]*grid-template-columns:\s*subgrid/);
+    expect(row).toMatch(/display:\s*contents/);
+    expect(style).toMatch(/\.followedAssetName \{[\s\S]*max-width:\s*100%/);
+    expect(org).toMatch(/color:\s*var\(--color-text-2\)/);
+    expect(org).toMatch(/max-width:\s*100%/);
+    expect(org).not.toMatch(/max-width:\s*46%/);
+    expect(style).toMatch(/\.assetModelPill \{[\s\S]*max-width:\s*100%/);
+    expect(style).toMatch(/\.assetModelPill \{[\s\S]*justify-self:\s*start/);
+    expect(style).toMatch(/\.assetModelPillText \{[\s\S]*text-overflow:\s*ellipsis/);
+    expect(landing).toMatch(/followedAssetOrg[\s\S]*EllipsisWithTooltip/);
   });
 });

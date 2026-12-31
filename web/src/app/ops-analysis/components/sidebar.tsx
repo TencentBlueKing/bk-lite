@@ -968,7 +968,6 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
         />
         <div className="flex items-center mb-4">
           <KeywordSearch
-            size="small"
             placeholder={t('common.search')}
             allowClear
             className="w-full"

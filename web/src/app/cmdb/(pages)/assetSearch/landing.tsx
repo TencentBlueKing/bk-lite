@@ -245,7 +245,9 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
       ellipsis: true,
     }),
     recordColumn('time', t('AssetSearch.time'), {
-      width: 132,
+      width: 148,
+      minWidth: 148,
+      className: assetSearchStyle.timeCell,
     }),
   ];
 
@@ -511,9 +513,10 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                     )}
                   </span>
                   <span className={assetSearchStyle.followedAssetIdentity}>
-                    <span className={assetSearchStyle.followedAssetName}>
-                      {item.inst_name}
-                    </span>
+                    <EllipsisWithTooltip
+                      text={item.inst_name}
+                      className={assetSearchStyle.followedAssetName}
+                    />
                     <span
                       className={assetSearchStyle.assetModelPill}
                       style={getStableTypeStyle(item.model_name)}
@@ -525,7 +528,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                     </span>
                     <span className={assetSearchStyle.followedAssetOrg}>
                       {item.organization ? <ApartmentOutlined aria-hidden /> : null}
-                      <span>{item.organization || '--'}</span>
+                      <EllipsisWithTooltip text={item.organization || '--'} />
                     </span>
                   </span>
                 </div>

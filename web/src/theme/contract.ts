@@ -10,6 +10,8 @@ export interface SemanticColorTokens {
   textSecondary: string;
   textTertiary: string;
   textDisabled: string;
+  textPlaceholder: string;
+  watermark: string;
   textActive: string;
   textLink: string;
   textHoverBackground: string;

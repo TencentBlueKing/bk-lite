@@ -272,7 +272,6 @@ const WikiDirectoryTree: React.FC<WikiDirectoryTreeProps> = ({
         </div>
         <KeywordSearch
           allowClear
-          size="small"
           className="w-full"
           value={searchInput.value}
           placeholder={t("common.search")}

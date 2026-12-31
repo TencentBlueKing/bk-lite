@@ -66,19 +66,21 @@ const StudioPage: React.FC = () => {
   };
 
   return (
-    <>
+    <div className="flex h-full min-h-0 w-full flex-col">
       {userId && showStudioRetirementNotice && <StudioRetirementNotice key={userId} userId={userId} />}
-      <EntityList<Studio>
-        endpoint="/opspilot/bot_mgmt/bot/"
-        CardComponent={StudioCard}
-        ModifyModalComponent={StudioModifyModal}
-        itemTypeSingle="studio"
-        pageTitle={t('studio.pageTitle')}
-        pageDescription={t('studio.pageDescription')}
-        beforeDelete={beforeDelete}
-        onTogglePin={beforePin}
-      />
-    </>
+      <div className="min-h-0 flex-1">
+        <EntityList<Studio>
+          endpoint="/opspilot/bot_mgmt/bot/"
+          CardComponent={StudioCard}
+          ModifyModalComponent={StudioModifyModal}
+          itemTypeSingle="studio"
+          pageTitle={t('studio.pageTitle')}
+          pageDescription={t('studio.pageDescription')}
+          beforeDelete={beforeDelete}
+          onTogglePin={beforePin}
+        />
+      </div>
+    </div>
   );
 };
 

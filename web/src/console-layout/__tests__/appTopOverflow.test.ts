@@ -20,7 +20,7 @@ describe('app-top chrome overflow', () => {
     expect(source).toMatch(/shouldHideConsoleChrome/);
     expect(source).toMatch(/syncScreenModePersistence/);
     expect(source).toMatch(/!screenMode && shouldShowAppTopSideNav/);
-    expect(source).toMatch(/lockConsoleViewport \|\| lockPortalHomeScroll \? 'h-screen overflow-hidden'/);
+    expect(source).toMatch(/lockConsoleViewport \|\| lockPortalHomeScroll \|\| lockPageStatusViewport \? 'h-screen overflow-hidden'/);
     expect(source).not.toMatch(/hideConsoleChrome \? 'h-screen'/);
     expect(source).not.toMatch(/isDashboardShareRoute \|\| hideConsoleTopNav \? 'h-screen overflow-hidden'/);
     expect(source).toMatch(/!isAuthRoute && !isResponsiveAppRoute && !screenMode \? 'min-w-\[1280px\]'/);
@@ -36,7 +36,7 @@ describe('app-top chrome overflow', () => {
 describe('screen mode height chain', () => {
   it('locks a definite viewport on the outer shell without share-style overflow-hidden', () => {
     expect(source).toMatch(
-      /lockConsoleViewport \|\| lockPortalHomeScroll \? 'h-screen overflow-hidden' : screenMode \? 'h-screen overflow-x-hidden' : showAppTopSide \? 'h-screen overflow-x-auto overflow-y-hidden' : 'min-h-screen'/,
+      /lockConsoleViewport \|\| lockPortalHomeScroll \|\| lockPageStatusViewport \? 'h-screen overflow-hidden' : screenMode \? 'h-screen overflow-x-hidden' : showAppTopSide \? 'h-screen overflow-x-auto overflow-y-hidden' : 'min-h-screen'/,
     );
     expect(source).not.toMatch(/screenMode \? 'h-screen overflow-hidden'/);
     expect(source).not.toMatch(/lockConsoleViewport \|\| screenMode/);
@@ -73,7 +73,7 @@ describe('screen mode height chain', () => {
   });
 
   it('leaves the share lock and daily app-top branches intact', () => {
-    expect(source).toMatch(/lockConsoleViewport \|\| lockPortalHomeScroll \? 'h-screen overflow-hidden'/);
+    expect(source).toMatch(/lockConsoleViewport \|\| lockPortalHomeScroll \|\| lockPageStatusViewport \? 'h-screen overflow-hidden'/);
     expect(source).toMatch(/isDashboardShareRoute \? 'min-h-0 overflow-hidden'/);
     expect(source).toMatch(
       /!isAuthenticated \|\| isAuthRoute \|\| lockConsoleViewport \? 'h-screen'/,
@@ -87,7 +87,7 @@ describe('screen mode height chain', () => {
       /flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-x-auto overflow-y-hidden pl-3/,
     );
     expect(source).toMatch(
-      /flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden/,
+      /relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden/,
     );
     expect(source).not.toMatch(
       /min-h-0 min-w-0 flex-1 overflow-auto">\{children\}/,

@@ -24,7 +24,7 @@ export function SystemManagerWorkbenchPanel({
     <section className={`flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] ${className}`}>
       {title ? (
         <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)]/60 px-4">
-          <div className="min-w-0 truncate text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">{title}</div>
+          <div className="min-w-0 truncate text-[15px] font-semibold leading-[22px] text-[var(--color-text-1)]">{title}</div>
           {extra ? <div className="shrink-0">{extra}</div> : null}
         </header>
       ) : null}

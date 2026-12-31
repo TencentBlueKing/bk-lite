@@ -67,7 +67,7 @@ const CollectorInstallView = ({
         <div className="flex items-center justify-between mb-[10px]">
           <div className="flex items-center">
             <Icon type="caijiqi" className="text-lg mr-2" />
-            <h3 className="text-[14.5px] font-semibold">{label('installCollector')}</h3>
+            <h3 className="text-[15px] font-semibold">{label('installCollector')}</h3>
           </div>
           <Button icon={<ToolOutlined />} onClick={showIssues}>
             {label('commonIssues')}
@@ -92,7 +92,7 @@ const CollectorInstallView = ({
       <div className="mb-[10px]">
         <div className="flex items-center mb-3">
           <Icon type="renzhengyuanguanli" className="text-2xl mr-2" />
-          <h3 className="text-[14.5px] font-semibold">{label('verifyStatus')}</h3>
+          <h3 className="text-[15px] font-semibold">{label('verifyStatus')}</h3>
         </div>
         <div className="flex items-center gap-4">
           <Button
@@ -155,7 +155,7 @@ const CollectorInstallView = ({
                   {issue.id}
                 </div>
                 <div className="flex-1">
-                  <h4 className="text-[14.5px] font-semibold mb-2">{issue.title}</h4>
+                  <h4 className="text-[15px] font-semibold mb-2">{issue.title}</h4>
                   <div className="text-sm text-[var(--color-text-3)] mb-3">
                     <span className="font-medium">{reasonLabel}</span>
                     {issue.reason}

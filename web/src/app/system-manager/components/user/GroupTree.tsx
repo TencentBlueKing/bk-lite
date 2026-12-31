@@ -221,7 +221,6 @@ const GroupTree: React.FC<GroupTreeProps> = ({
     <div className="w-full h-full min-h-0 flex flex-col">
       <div className="flex items-center mb-4">
         <KeywordSearch
-          size="small"
           className="min-w-0 flex-1"
           placeholder={t('system.group.searchPlaceholder')}
           aria-label={t('system.group.searchPlaceholder')}
@@ -237,7 +236,6 @@ const GroupTree: React.FC<GroupTreeProps> = ({
           <Dropdown menu={{ items: rootMenuItems }} trigger={['click']}>
             <Button
               type="primary"
-              size="small"
               icon={<PlusOutlined />}
               className="ml-2"
             />
@@ -252,7 +250,7 @@ const GroupTree: React.FC<GroupTreeProps> = ({
         </div>
       ) : (
         <div className="relative w-full min-h-0 flex-1">
-          <div ref={setTreeHostNode} className="absolute inset-y-0 left-0 -right-4 overflow-hidden">
+          <div ref={setTreeHostNode} className="absolute inset-y-0 left-0 -right-3 overflow-hidden">
             {treeHeight > 0 ? (
               <Tree
                 className="w-full bg-transparent [&_.ant-tree-treenode]:w-full [&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-node-content-wrapper]:flex-1 [&_.ant-tree-node-content-wrapper]:overflow-hidden [&_.ant-tree-title]:block [&_.ant-tree-title]:min-w-0 [&_.ant-tree-title]:overflow-hidden"

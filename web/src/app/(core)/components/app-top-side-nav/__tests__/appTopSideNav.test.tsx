@@ -173,7 +173,9 @@ describe('AppTopSideNav', () => {
 
   it('collapses from the footer toggle and persists through the console layout', () => {
     render(<AppTopSideNav menus={opspilotMenus} pathname="/opspilot/wiki" />);
-    fireEvent.click(screen.getByRole('button', { name: 'common.collapseSideNav' }));
+    const toggle = screen.getByRole('button', { name: 'common.collapseSideNav' });
+    expect(toggle.className).toContain('cursor-pointer');
+    fireEvent.click(toggle);
     expect(setSideNav).toHaveBeenCalledWith('collapsed');
   });
 

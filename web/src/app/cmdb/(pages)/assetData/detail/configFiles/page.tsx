@@ -348,7 +348,7 @@ const ConfigFilesPage = () => {
     recordColumn('file_name', t('ConfigFile.name'), {
       width: 160,
       render: (_, record) => (
-        <div className="font-medium text-[14px] text-[var(--color-text-primary)]">
+        <div className="font-medium text-[14px] text-[var(--color-text-1)]">
           {record.file_name}
         </div>
       ),
@@ -356,7 +356,7 @@ const ConfigFilesPage = () => {
     recordColumn('latest_version', t('ConfigFile.latestVersion'), {
       width: 160,
       render: (value) => (
-        <Text className="font-mono text-[13px] text-[var(--color-text-primary)]">
+        <Text className="font-mono text-[13px] text-[var(--color-text-1)]">
           {value}
         </Text>
       ),
@@ -417,10 +417,10 @@ const ConfigFilesPage = () => {
       <div>
         <Flex justify="space-between" align="center" className="mb-4">
           <div>
-            <div className="text-[14.5px] font-semibold text-[var(--color-text-primary)]">
+            <div className="text-[15px] font-semibold text-[var(--color-text-1)]">
               {t('ConfigFile.title')}
             </div>
-            <div className="mt-1 text-xs text-[var(--color-text-tertiary)]">
+            <div className="mt-1 text-xs text-[var(--color-text-3)]">
               {pageDescription}
             </div>
           </div>

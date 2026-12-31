@@ -55,18 +55,21 @@ describe('watermarkFontColor', () => {
       parseColor(page).slice(0, 3) as [number, number, number],
     );
 
-    expect(watermarkFontColor(defaultTheme.light)).toBe(defaultTheme.light.textDisabled);
+    expect(defaultTheme.light.watermark).toBe('#98A2B3');
+    expect(watermarkFontColor(defaultTheme.light)).toBe(defaultTheme.light.watermark);
+    expect(watermarkFontColor(defaultTheme.light)).not.toBe(defaultTheme.light.textDisabled);
     expect(previous).toBeLessThan(1.2);
     expect(next).toBeGreaterThan(1.5);
-    expect(next).toBeLessThan(2.4);
+    expect(next).toBeLessThan(2.5);
   });
 
   it('stays readable on the dark page without turning into body text', () => {
     const page = defaultTheme.dark.surfacePage;
     const next = contrast(over(watermarkFontColor(defaultTheme.dark), page), parseColor(page).slice(0, 3) as [number, number, number]);
 
-    expect(watermarkFontColor(defaultTheme.dark)).toBe(defaultTheme.dark.textDisabled);
+    expect(defaultTheme.dark.watermark).toBe('#667085');
+    expect(watermarkFontColor(defaultTheme.dark)).toBe(defaultTheme.dark.watermark);
     expect(next).toBeGreaterThan(2);
-    expect(next).toBeLessThan(3.5);
+    expect(next).toBeLessThan(4.2);
   });
 });

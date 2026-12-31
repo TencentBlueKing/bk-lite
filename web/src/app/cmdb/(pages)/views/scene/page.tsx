@@ -460,7 +460,7 @@ const SceneViewPage = () => {
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)]/35 px-4 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <div className="truncate text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">
+                  <div className="truncate text-[15px] font-semibold leading-[22px] text-[var(--color-text-1)]">
                     {selected.name}
                   </div>
                   {!selected.can_edit && (

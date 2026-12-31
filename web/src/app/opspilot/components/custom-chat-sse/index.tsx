@@ -1208,7 +1208,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
             placeholder={pendingChoice ? t('chat.replyToPendingChoice', '回复上面的问题...') : (placeholder || t('chat.inputPlaceholder', '请输入消息...'))}
             autoSize={{ minRows: 2, maxRows: 6 }}
             bordered={false}
-            className="!p-0 text-[13px] leading-relaxed resize-none bg-transparent placeholder:text-[var(--color-text-4)] focus:shadow-none"
+            className="!p-0 text-[13px] leading-relaxed resize-none bg-transparent placeholder:text-[var(--color-text-placeholder)] focus:shadow-none"
             onCompositionStart={imeEnterGuard.onCompositionStart}
             onCompositionEnd={imeEnterGuard.onCompositionEnd}
             onKeyDown={(e) => {

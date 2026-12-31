@@ -298,7 +298,7 @@ const TypeCatalogTab: React.FC = () => {
       <ContentDrawer
         title={(
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[14.5px] font-semibold text-[var(--color-text-1)]">
+            <span className="text-[15px] font-semibold text-[var(--color-text-1)]">
               {designerReadOnly
                 ? t('system.credential.viewTypePrefix')
                 : t('system.credential.editTypePrefix')}

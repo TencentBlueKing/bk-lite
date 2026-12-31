@@ -626,10 +626,6 @@ const ToolListPage: React.FC = () => {
 
   const renderSkillAssetView = () => (
     <div className="w-full" aria-label={t('tool.assetsLabel')}>
-      <div className="mb-4 flex flex-col gap-3">
-        {renderAssetSwitcher()}
-        <AssetTagFilterBar chips={skillChips} selected={selectedTags} onChange={setSelectedTags} />
-      </div>
       {skillAssetsLoading ? (
         <CardGridSkeleton count={6} />
       ) : filteredSkillAssets.length ? (
@@ -695,83 +691,95 @@ const ToolListPage: React.FC = () => {
   );
 
   return (
-    <div className="w-full h-full">
-      <ListPageHeader
-        title={t('tool.pageTitle')}
-        description={t('tool.pageDescription')}
-        filters={headerSearch}
-        actions={
-          <>
-            {assetView === 'mcp' ? (
-              <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => showModal(null)}>
-                {t('common.new')}
-              </PermissionButton>
-            ) : null}
-            {assetView === 'skills' ? (
-              <Button type="primary" onClick={() => setIsImportSkillModalVisible(true)}>
-                {t('tool.importPackage')}
-              </Button>
-            ) : null}
-          </>
-        }
-      />
-      {assetView === 'skills' ? renderSkillAssetView() : (
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
+      <div className="shrink-0">
+        <ListPageHeader
+          title={t('tool.pageTitle')}
+          description={t('tool.pageDescription')}
+          filters={headerSearch}
+          actions={
+            <>
+              {assetView === 'mcp' ? (
+                <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => showModal(null)}>
+                  {t('common.new')}
+                </PermissionButton>
+              ) : null}
+              {assetView === 'skills' ? (
+                <Button type="primary" onClick={() => setIsImportSkillModalVisible(true)}>
+                  {t('tool.importPackage')}
+                </Button>
+              ) : null}
+            </>
+          }
+        />
+      </div>
+      {assetView === 'skills' ? (
         <>
-          <div className="mb-4 flex flex-col gap-3">
+          <div className="mb-4 flex shrink-0 flex-col gap-3">
+            {renderAssetSwitcher()}
+            <AssetTagFilterBar chips={skillChips} selected={selectedTags} onChange={setSelectedTags} />
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">{renderSkillAssetView()}</div>
+        </>
+      ) : (
+        <>
+          <div className="mb-4 flex shrink-0 flex-col gap-3">
             {renderAssetSwitcher()}
             <AssetTagFilterBar chips={toolChips} selected={selectedTags} onChange={setSelectedTags} />
           </div>
-          <EntityList<Tool>
-            data={displayedTools}
-            nameField="display_name"
-            showBuiltinTag={false}
-            loading={loading}
-            loadingContent={<CardGridSkeleton />}
-            search={false}
-            hideToolbar
-            menuActions={assetView === 'mcp' ? menuActions : undefined}
-            singleActionType="button"
-            singleAction={assetView === 'builtin' ? () => ({
-              text: t('common.edit'),
-              onClick: showModal,
-            }) : undefined}
-            onCardClick={handleCardClick}
-            renderCard={(tool) => {
-              const title = tool.display_name || tool.name;
-              const meta = [...(tool.tagList || [])].filter(Boolean);
-              const menu =
-                assetView === 'mcp'
-                  ? menuActions(tool)
-                  : assetView === 'builtin'
-                    ? (
-                      <Menu className={`${styles.menuContainer}`}>
-                        <Menu.Item key="edit">
-                          <PermissionWrapper
-                            requiredPermissions={['Edit']}
-                            instPermissions={tool.permissions}
-                          >
-                            <span className="block w-full" onClick={() => showModal(tool)}>
-                              {t('common.edit')}
-                            </span>
-                          </PermissionWrapper>
-                        </Menu.Item>
-                      </Menu>
-                    )
-                    : undefined;
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <EntityList<Tool>
+              data={displayedTools}
+              nameField="display_name"
+              showBuiltinTag={false}
+              loading={loading}
+              loadingContent={<CardGridSkeleton />}
+              search={false}
+              hideToolbar
+              menuActions={assetView === 'mcp' ? menuActions : undefined}
+              singleActionType="button"
+              singleAction={assetView === 'builtin' ? () => ({
+                text: t('common.edit'),
+                onClick: showModal,
+              }) : undefined}
+              onCardClick={handleCardClick}
+              renderCard={(tool) => {
+                const title = tool.display_name || tool.name;
+                const meta = [...(tool.tagList || [])].filter(Boolean);
+                const menu =
+                  assetView === 'mcp'
+                    ? menuActions(tool)
+                    : assetView === 'builtin'
+                      ? (
+                        <Menu className={`${styles.menuContainer}`}>
+                          <Menu.Item key="edit">
+                            <PermissionWrapper
+                              requiredPermissions={['Edit']}
+                              instPermissions={tool.permissions}
+                            >
+                              <span className="block w-full" onClick={() => showModal(tool)}>
+                                {t('common.edit')}
+                              </span>
+                            </PermissionWrapper>
+                          </Menu.Item>
+                        </Menu>
+                      )
+                      : undefined;
 
-              return (
-                <UnifiedOpsCard
-                  name={title}
-                  description={tool.description || ''}
-                  icon={tool.icon || 'gongjuji'}
-                  meta={meta}
-                  footer="none"
-                  menuOverlay={menu}
-                  onClick={() => handleCardClick(tool)}
-                />
-              );
-            }}
-          />
+                return (
+                  <UnifiedOpsCard
+                    name={title}
+                    description={tool.description || ''}
+                    icon={tool.icon || 'gongjuji'}
+                    meta={meta}
+                    footer="none"
+                    menuOverlay={menu}
+                    onClick={() => handleCardClick(tool)}
+                  />
+                );
+              }}
+            />
+          </div>
         </>
       )}
       <OperateModal

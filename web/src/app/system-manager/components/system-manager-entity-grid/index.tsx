@@ -86,23 +86,27 @@ export default function SystemManagerEntityGrid<T>({
     : (emptyDescription || t('common.noData'));
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
       {title ? (
-        <ListPageHeader
-          title={title}
-          description={description}
-          filters={searchControl}
-          actions={actions}
-        />
+        <div className="shrink-0">
+          <ListPageHeader
+            title={title}
+            description={description}
+            filters={searchControl}
+            actions={actions}
+          />
+        </div>
       ) : toolbar ? (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">{searchControl}</div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>
         </div>
       ) : null}
 
       {loading ? (
-        <CardGridSkeleton className={gridClassName} compact={compactSkeleton} />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <CardGridSkeleton className={gridClassName} compact={compactSkeleton} />
+        </div>
       ) : filteredItems.length === 0 ? (
         <div className="flex min-h-[240px] flex-1 items-center justify-center">
           <StandardEmptyState description={emptyText}>
@@ -110,12 +114,14 @@ export default function SystemManagerEntityGrid<T>({
           </StandardEmptyState>
         </div>
       ) : (
-        <div className={`grid gap-4 ${gridClassName}`}>
-          {filteredItems.map((item) => (
-            <div key={getItemKey(item)} className="h-full">
-              {renderCard(item)}
-            </div>
-          ))}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className={`grid gap-4 ${gridClassName}`}>
+            {filteredItems.map((item) => (
+              <div key={getItemKey(item)} className="h-full">
+                {renderCard(item)}
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

@@ -239,7 +239,7 @@ const DeviceDetailDrawer: React.FC<Props> = ({
           flex: none;
         }
         .dd-name {
-          font-size: 14.5px;
+          font-size: 15px;
           font-weight: 600;
           color: ${TECH.text};
           white-space: nowrap;

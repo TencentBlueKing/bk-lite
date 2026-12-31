@@ -17,6 +17,15 @@
 @theme {
   --breakpoint-3xl: 120rem;
   --animate-neutral-pulse: bk-neutral-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --default-font-family: var(--font-sans);
+  --default-mono-font-family: var(--font-mono);
+}
+
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
 @keyframes bk-neutral-pulse {
@@ -28,6 +37,11 @@
   50% {
     opacity: 0.5;
   }
+}
+
+html,
+body {
+  font-family: var(--font-sans);
 }
 
 * {
@@ -64,18 +78,18 @@
 /* 表格专用配色，避免改变菜单、弹窗等组件的交互状态。 */
 :root {
   --table-header-bg: #F8FAFC;
-  --table-header-text: #64748B;
+  --table-header-text: #3D4A5C;
   --table-header-hint: #C5CDD8;
   --table-header-hint-hover: #94A3B8;
   --table-sort-icon: #98A2B3;
   --table-header-split: #E4E7EC;
   --table-row-border: #F2F4F7;
-  --table-row-hover: #F2F4F7;
+  --table-row-hover: #F4F7FC;
   --table-row-selected: #EDF4FF;
   --table-row-selected-hover: #E0ECFF;
-  --table-row-selected-border: #A8C4F8;
+  --table-row-selected-border: #DCE8F8;
   --table-text: #1D2939;
-  --table-text-secondary: #536174;
+  --table-text-secondary: #3D4A5C;
   --table-text-placeholder: #667085;
   --table-action-bar-border: #DDE2E9;
   /* 批量条用实色炭黑，避免中灰叠在白表格上发灰发白。阴影只托住底边。 */
@@ -90,22 +104,22 @@
 }
 
 html.dark {
-  --table-header-bg: #1C232D;
-  --table-header-text: #98A2B3;
-  --table-header-hint: #667085;
-  --table-header-hint-hover: #98A2B3;
-  --table-header-split: #2A3441;
-  --table-sort-icon: #98A2B3;
-  --table-row-border: #1C232D;
-  --table-row-hover: #1C232D;
+  --table-header-bg: #212830;
+  --table-header-text: #B7BDC8;
+  --table-header-hint: #98A2B3;
+  --table-header-hint-hover: #B7BDC8;
+  --table-header-split: #3D444D;
+  --table-sort-icon: #B7BDC8;
+  --table-row-border: #2A313C;
+  --table-row-hover: #212830;
   --table-row-selected: #1A2C4A;
   --table-row-selected-hover: #213656;
   --table-row-selected-border: color-mix(in srgb, var(--color-primary) 18%, var(--table-row-selected));
   --table-text: #F2F4F7;
-  --table-text-secondary: #98A2B3;
-  --table-text-placeholder: #667085;
-  --table-action-bar-border: #2A3441;
-  --table-selection-bg: #2A3441;
+  --table-text-secondary: #B7BDC8;
+  --table-text-placeholder: #98A2B3;
+  --table-action-bar-border: #3D444D;
+  --table-selection-bg: #3D444D;
   --table-selection-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 
@@ -125,6 +139,8 @@ html.dark {
 }
 
 .ant-table-wrapper .ant-table-tbody > tr.ant-table-row-selected > td {
+  color: var(--table-text);
+  font-weight: 400;
   border-bottom-color: var(--table-row-selected-border);
 }
 
@@ -316,12 +332,12 @@ html.dark {
 }
 
 body {
-  color: var(--color-components-nav-button-text);
+  color: var(--color-text-1);
   background: var(--color-background-body);
 }
 
 html:not(.dark) body {
-  color: var(--color-components-nav-button-text);
+  color: var(--color-text-1);
   background: var(--color-background-body);
   background-image: none;
 }
