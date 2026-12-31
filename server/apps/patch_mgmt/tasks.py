@@ -370,7 +370,7 @@ def execute_governance_task(self, task_id: int) -> None:
     from apps.patch_mgmt.constants import GovernanceTaskStatus
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost, PatchTarget
     from apps.patch_mgmt.services.governance_convergence import reconcile_stale_history
-    from apps.patch_mgmt.services.patch_execution_service import _finalize_task_status
+    from apps.patch_mgmt.services.patch_execution_service import finalize_governance_task
     from apps.patch_mgmt.utils.i18n import patch_message
 
     try:
@@ -473,7 +473,7 @@ def execute_governance_task(self, task_id: int) -> None:
             )
 
     if dispatched == 0:
-        _finalize_task_status(task)
+        finalize_governance_task(task.id)
 
 
 @shared_task(max_retries=0)
@@ -575,7 +575,7 @@ def watch_governance_timeouts() -> None:
     from apps.patch_mgmt.config import DISPATCH_TIMEOUT, RECONCILE_TIMEOUT
     from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost
-    from apps.patch_mgmt.services.patch_execution_service import _finalize_task_status, cancel_windows_host_jobs
+    from apps.patch_mgmt.services.patch_execution_service import cancel_windows_host_jobs, finalize_governance_task
     from apps.patch_mgmt.services.windows_package import expire_stale_windows_package_uploads
     from apps.patch_mgmt.utils.i18n import patch_message
 
@@ -690,7 +690,7 @@ def watch_governance_timeouts() -> None:
             reconcile_governance_host.apply_async(args=[task_id, target_id])
 
     for task in GovernanceTask.objects.filter(pk__in=changed_task_ids):
-        _finalize_task_status(task)
+        finalize_governance_task(task.id)
 
     # 只收敛已被父 worker 领取的任务；PENDING -> RUNNING 只能由父任务入口完成，
     # 否则巡检会让仍在 Celery 队列中的父任务误以为已启动并跳过子任务派发。
@@ -703,7 +703,7 @@ def watch_governance_timeouts() -> None:
         .order_by("id")[:500]
     )
     for task in inconsistent_tasks:
-        _finalize_task_status(task)
+        finalize_governance_task(task.id)
 
 
 @shared_task(max_retries=0)
@@ -842,7 +842,7 @@ def verify_pending_reboot_hosts() -> None:
     from apps.patch_mgmt.config import REBOOT_VERIFY_MAX_WAIT
     from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost, PatchTarget
-    from apps.patch_mgmt.services.patch_execution_service import _finalize_task_status, inspect_reboot_recovery
+    from apps.patch_mgmt.services.patch_execution_service import finalize_governance_task, inspect_reboot_recovery
 
     now = timezone.now()
     _recycle_expired_reboot_recovering_leases(now)
@@ -899,7 +899,7 @@ def verify_pending_reboot_hosts() -> None:
                     host.task_id,
                     host.target_id,
                 )
-                _finalize_task_status(host.task)
+                finalize_governance_task(host.task_id)
                 recovered = True
                 continue
 
@@ -931,7 +931,7 @@ def verify_pending_reboot_hosts() -> None:
                         host.target_id,
                         recovery_status,
                     )
-                    _finalize_task_status(host.task)
+                    finalize_governance_task(host.task_id)
                     recovered = True
                     continue
                 if host.reason != recovery_reason:
@@ -1001,9 +1001,34 @@ def verify_pending_reboot_hosts() -> None:
                     continue
                 recovered = True
 
-            _finalize_task_status(host.task)
+            finalize_governance_task(host.task_id)
             if created_verify_id:
-                execute_governance_task.delay(created_verify_id)
+                try:
+                    execute_governance_task.delay(created_verify_id)
+                except Exception as exc:  # noqa: BLE001
+                    logger.exception(
+                        "[verify_pending_reboot_hosts] 验证任务投递失败 task_id=%s verify_task=%s failed_stage=%s error_type=%s",
+                        host.task_id,
+                        created_verify_id,
+                        "dispatch",
+                        type(exc).__name__,
+                    )
+                    failed_at = timezone.now()
+                    with transaction.atomic():
+                        GovernanceTask.objects.filter(pk=created_verify_id, status=GovernanceTaskStatus.PENDING).update(
+                            status=GovernanceTaskStatus.FAILED,
+                            finished_at=failed_at,
+                            updated_at=failed_at,
+                        )
+                        GovernanceTaskHost.objects.filter(task_id=created_verify_id, stage="waiting").update(
+                            stage="failed",
+                            stage_color="error",
+                            failed_stage="dispatch",
+                            reason="验证任务投递失败",
+                            can_retry=True,
+                            updated_at=failed_at,
+                        )
+                    continue
             logger.info(
                 "[verify_pending_reboot_hosts] 主机 %s 已恢复，创建验证任务 %s",
                 host.target_name,

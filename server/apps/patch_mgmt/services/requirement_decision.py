@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 from urllib.parse import quote
 
 from django.db import transaction
+from django.db.models import Q
 
 from apps.core.models.maintainer_info import maintainer_kwargs
 from apps.patch_mgmt.constants import (
@@ -193,6 +195,46 @@ def _task_contains_pair(task, target_id: int, patch_id: int) -> bool:
     return target_id in (task.target_list or []) and patch_id in (task.patch_list or [])
 
 
+# Windows 启动时间由当前时钟反推，校时会让它小幅漂移，不能按字符串不等判断重启。
+_BOOT_TIME_DRIFT = timedelta(minutes=2)
+
+
+def boot_marker_changed(before: str, current: str) -> bool:
+    """两次启动标识是否说明主机重启过；任一缺失时无法判断，返回 False。"""
+    if not before or not current:
+        return False
+    try:
+        return abs(datetime.fromisoformat(current) - datetime.fromisoformat(before)) > _BOOT_TIME_DRIFT
+    except (TypeError, ValueError):
+        return before != current
+
+
+def load_rebooted_install_host_ids(install_hosts) -> set[int]:
+    """待重启的安装主机中，已有证据表明之后重启过的记录 ID。"""
+    install_hosts = list(install_hosts)
+    if not install_hosts:
+        return set()
+    evidence = {}
+    rows = (
+        GovernanceTaskHost.objects.filter(target_id__in={host.target_id for host in install_hosts}, stage="completed")
+        .filter(
+            Q(task__task_type=GovernanceTaskType.REBOOT)
+            | (Q(task__task_type__in=(GovernanceTaskType.VERIFY, GovernanceTaskType.ASSESS)) & ~Q(boot_marker_before=""))
+        )
+        .values_list("target_id", "created_at", "task__task_type", "boot_marker_before")
+    )
+    for target_id, created_at, task_type, marker in rows:
+        evidence.setdefault(target_id, []).append((created_at, task_type, marker))
+    return {
+        host.id
+        for host in install_hosts
+        if any(
+            created_at > host.created_at and (task_type == GovernanceTaskType.REBOOT or boot_marker_changed(host.boot_marker_before, marker))
+            for created_at, task_type, marker in evidence.get(host.target_id, ())
+        )
+    }
+
+
 def load_post_install_unknown_keys(snapshots, decisions) -> set[tuple[int, int]]:
     """确认安装后，复评仍无法识别的主机要求。"""
     pending = []
@@ -208,14 +250,20 @@ def load_post_install_unknown_keys(snapshots, decisions) -> set[tuple[int, int]]
     if not pending:
         return set()
 
+    finished_statuses = (
+        GovernanceTaskStatus.COMPLETED,
+        GovernanceTaskStatus.PARTIAL_SUCCESS,
+        GovernanceTaskStatus.PARTIAL_CANCELLED,
+    )
     finished_at = {}
     pending_reboot_finished = {}
+    install_markers = {}
     hosts = (
         GovernanceTaskHost.objects.filter(
             target_id__in=target_ids,
             stage__in=("completed", "pending_reboot"),
             task__task_type=GovernanceTaskType.INSTALL,
-            task__status=GovernanceTaskStatus.COMPLETED,
+            task__status__in=finished_statuses,
         )
         .select_related("task")
         .order_by("-task__finished_at", "-updated_at")
@@ -231,6 +279,7 @@ def load_post_install_unknown_keys(snapshots, decisions) -> set[tuple[int, int]]
                 continue
             if host.stage == "pending_reboot":
                 pending_reboot_finished[key] = finished
+                install_markers[key] = host.boot_marker_before
             else:
                 finished_at[key] = finished
 
@@ -241,7 +290,7 @@ def load_post_install_unknown_keys(snapshots, decisions) -> set[tuple[int, int]]
                 target_id__in=target_ids,
                 stage="completed",
                 task__task_type=GovernanceTaskType.REBOOT,
-                task__status=GovernanceTaskStatus.COMPLETED,
+                task__status__in=finished_statuses,
             )
             .select_related("task")
             .order_by("-task__finished_at", "-updated_at")
@@ -256,7 +305,8 @@ def load_post_install_unknown_keys(snapshots, decisions) -> set[tuple[int, int]]
                 target_id__in=target_ids,
                 stage="completed",
                 task__task_type__in=(GovernanceTaskType.VERIFY, GovernanceTaskType.ASSESS),
-                task__status=GovernanceTaskStatus.COMPLETED,
+                # 主机合规在任务收口前汇总，本机已完成即可作为复评证据。
+                task__status__in=(*finished_statuses, GovernanceTaskStatus.RUNNING),
             )
             .select_related("task")
             .order_by("-task__finished_at", "-updated_at")
@@ -267,13 +317,15 @@ def load_post_install_unknown_keys(snapshots, decisions) -> set[tuple[int, int]]
             for patch_id in patch_ids:
                 key = (host.target_id, patch_id)
                 install_finished = pending_reboot_finished.get(key)
+                marker_changed = boot_marker_changed(install_markers.get(key, ""), host.boot_marker_before)
+                observed_reboot = install_finished if marker_changed else reboot_done
                 if (
                     key in finished_at
                     or install_finished is None
-                    or reboot_done is None
+                    or observed_reboot is None
                     or not finished
-                    or reboot_done < install_finished
-                    or finished < reboot_done
+                    or observed_reboot < install_finished
+                    or finished < observed_reboot
                 ):
                     continue
                 finished_at[key] = install_finished
