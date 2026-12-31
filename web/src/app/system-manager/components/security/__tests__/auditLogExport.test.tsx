@@ -55,7 +55,13 @@ vi.mock('@/app/system-manager/api/security', () => ({
 }));
 
 vi.mock('@/components/time-selector', () => ({
-  default: React.forwardRef(function TimeSelectorMock() {
+  default: React.forwardRef(function TimeSelectorMock(_props, ref) {
+    React.useImperativeHandle(ref, () => ({
+      getValue: () => {
+        const end = Date.now();
+        return [end - 7 * 24 * 60 * 60 * 1000, end];
+      },
+    }));
     return <div>time-selector</div>;
   }),
 }));
@@ -133,11 +139,24 @@ describe('OperationLogs export', () => {
     fireEvent.click(exportButton);
 
     await waitFor(() => {
-      expect(exportOperationLogs).toHaveBeenCalledWith({ username: 'alice' });
+      expect(exportOperationLogs).toHaveBeenCalled();
     });
-    const filterPayload = exportOperationLogs.mock.calls[0][0];
+    expect(exportOperationLogs.mock.calls[0][0].username).toBeUndefined();
+
+    fireEvent.click(screen.getByRole('button', { name: /common\.search/ }));
+    await waitFor(() => {
+      expect(getOperationLogs.mock.calls.at(-1)?.[0].username).toBe('alice');
+    });
+    fireEvent.click(exportButton);
+
+    await waitFor(() => {
+      expect(exportOperationLogs).toHaveBeenLastCalledWith(expect.objectContaining({ username: 'alice' }));
+    });
+    const filterPayload = exportOperationLogs.mock.calls.at(-1)?.[0];
     expect(filterPayload.page).toBeUndefined();
     expect(filterPayload.page_size).toBeUndefined();
+    expect(filterPayload.operation_time_start).toEqual(expect.any(String));
+    expect(filterPayload.operation_time_end).toEqual(expect.any(String));
 
     await act(async () => {
       operationSelection?.onChange?.([11, 12], [], { type: 'all' });
@@ -178,6 +197,8 @@ describe('OperationLogs export', () => {
       expect(params.target).toBeUndefined();
       expect(params.outcome).toBeUndefined();
       expect(params.action_type).toBeUndefined();
+      expect(params.operation_time_start).toEqual(expect.any(String));
+      expect(params.operation_time_end).toEqual(expect.any(String));
     });
   });
 });
@@ -265,8 +286,8 @@ describe('UserLoginLogs export', () => {
       expect(params.username).toBeUndefined();
       expect(params.source_ip).toBeUndefined();
       expect(params.status).toBeUndefined();
-      expect(params.login_time_start).toBeUndefined();
-      expect(params.login_time_end).toBeUndefined();
+      expect(params.login_time_start).toEqual(expect.any(String));
+      expect(params.login_time_end).toEqual(expect.any(String));
     });
   });
 });

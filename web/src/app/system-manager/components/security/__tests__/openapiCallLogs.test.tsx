@@ -25,7 +25,13 @@ vi.mock('@/app/system-manager/api/security', () => ({
 }));
 
 vi.mock('@/components/time-selector', () => ({
-  default: React.forwardRef(function TimeSelectorMock() {
+  default: React.forwardRef(function TimeSelectorMock(_props, ref) {
+    React.useImperativeHandle(ref, () => ({
+      getValue: () => {
+        const end = Date.now();
+        return [end - 7 * 24 * 60 * 60 * 1000, end];
+      },
+    }));
     return <div>time-selector</div>;
   }),
 }));
@@ -86,11 +92,10 @@ describe('OpenApiCallLogs', () => {
       expect(screen.getByPlaceholderText('system.security.callAccount')).toBeTruthy();
     });
     expect(screen.getByPlaceholderText('system.security.apiCallRequest')).toBeTruthy();
-    expect(screen.getByPlaceholderText('system.security.secretName')).toBeTruthy();
-    expect(screen.getByPlaceholderText('system.security.sourceIp')).toBeTruthy();
-    expect(screen.getByPlaceholderText('system.security.httpStatus')).toBeTruthy();
-    expect(screen.getAllByText('system.security.tokenKind').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('system.security.apiKind').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('button', { name: /system\.security\.moreFilters/ })).toBeTruthy();
+    expect(screen.queryByPlaceholderText('system.security.secretName')).toBeNull();
+    expect(screen.queryByPlaceholderText('system.security.sourceIp')).toBeNull();
+    expect(screen.queryByPlaceholderText('system.security.httpStatus')).toBeNull();
     expect(screen.getAllByText('system.security.apiCallResult').length).toBeGreaterThanOrEqual(1);
     const headers = screen.getByText('system.security.apiCallRequest').parentElement?.textContent || '';
     expect(headers).toContain('system.security.httpStatus');
