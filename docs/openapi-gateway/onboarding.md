@@ -662,7 +662,7 @@ TENANT_ISOLATION_COVERAGE = {
 
 ### 8.8 自检与排查
 
-依赖安装在 `server/.venv` 后，从仓库根目录运行。把 `tencent/master` 换成已获取的实际目标提交。脚本在临时目录读取目标版本，使用同一解释器和本地 SQLite 内存库。
+依赖安装在 `server/.venv` 后，从仓库根目录运行。把 `tencent/master` 换成已获取的实际目标提交。脚本在临时目录读取目标版本，使用同一解释器对比契约。测试前按[测试指南](../../server/docs/testing-guide.md#测试数据库)配置隔离的 PostgreSQL。
 
 ```bash
 bash server/scripts/check_openapi.sh tencent/master

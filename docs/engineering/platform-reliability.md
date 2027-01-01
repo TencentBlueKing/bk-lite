@@ -86,8 +86,8 @@
 
 高频项摘录:
 - `make dev` 启动失败 → 核对 `.env` 的 DB/NATS/Redis。
-- `make test` 因迁移失败 → 先 `make migrate`,再查 `server/scripts/check_migrate/`。
-- Stargazer 无任务消费 → Redis/NATS 与 Server/Worker 一致,**先起 Worker 再起 Server**。
+- 测试迁移失败时，先核对测试数据库、原始错误和迁移依赖。只在隔离的测试库复现，未经确认不得生成迁移或修改业务库。
+- Stargazer 不接纳采集时，核对 Redis、NATS 与 `/api/health/ready`。当前为单个 Sanic 服务，见[运行说明](../../agents/stargazer/README.md)。
 - K8s 采集器无数据 → 检查 `secret.env` 的 `CLUSTER_NAME/NATS_*` 与 `ca.crt`。
 
 ## 5. 变更的可靠性自检

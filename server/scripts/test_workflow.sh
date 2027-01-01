@@ -6,8 +6,7 @@ SERVER_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 
 cd "${SERVER_DIR}"
 
-DB_ENGINE="${DB_ENGINE:-sqlite}" \
-DB_NAME="${DB_NAME:-:memory:}" \
+DB_ENGINE=postgresql \
 SECRET_KEY="${SECRET_KEY:-workflow-test-only}" \
 ENABLE_CELERY="${ENABLE_CELERY:-true}" \
 uv run pytest apps/workflow/tests \

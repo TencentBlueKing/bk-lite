@@ -1,13 +1,10 @@
 # -*- coding: utf-8 -*-
 """用 ONTAP mock 夹具跑 CMDB 映射：空 MAC/WWPN 跳过，contains 边只写有身份的口。"""
-import sys
 import time
-from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-STARGAZER_ROOT = REPO_ROOT / "agents" / "stargazer"
-if str(STARGAZER_ROOT) not in sys.path:
-    sys.path.insert(0, str(STARGAZER_ROOT))
+import pytest
+
+pytestmark = pytest.mark.usefixtures("stargazer_mock_path")
 
 STORAGE_NAME = "NetApp-127.0.0.1"
 

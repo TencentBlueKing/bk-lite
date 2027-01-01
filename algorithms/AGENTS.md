@@ -6,7 +6,7 @@
 
 六个 `classify_*_server` 服务共用 `algorithms/training_runtime`。在仓库内运行入口时保留相对软链接。各服务持有自己的 CLI、默认数据集、文案和 `train.json`；不要将服务差异硬编码进共享运行时。
 
-Python 依赖使用 `uv`，版本以各服务 `pyproject.toml` 和锁文件为准。服务命令以其 Makefile 和 README 为准，相关测试在服务目录运行 `uv run pytest`。训练入口回归从仓库根运行 `pytest algorithms/tests`。
+Python 依赖使用 `uv`，版本以各服务 `pyproject.toml` 和锁文件为准。服务命令以其 Makefile 和 README 为准，在服务目录运行 `uv run pytest <相关路径>`。涉及共享训练入口时，从仓库根运行 `pytest algorithms/tests`。
 
 镜像以单个服务目录为构建上下文。本地构建命令为 `docker build --build-context training_runtime=../training_runtime -f support-files/release/Dockerfile .`，需要支持命名上下文的 BuildKit。发布使用服务 Makefile，并受用户授权限制。
 

@@ -6,7 +6,7 @@
 
 跟踪源在 `.claude/skills/`。pstack 基线为 `cursor/plugins` 的 `0.15.36`，缓存提交 `3dbd22ff12742fb28c9700b9760baa29ed41dc13`。保持技能目录和父级结构，使 `playbooks/`、`references/` 与 `../<name>/SKILL.md` 可解析。
 
-仓库仅适配与本地规则明确冲突的授权、文档落点与路径。不要为了统一措辞重写 vendored 包。宿主工具、模型和持久化方式按已安装 pstack 的运行时契约解析，不假定 Cursor 工具在其他宿主可用。`poteto-help` 未导入，因为此处没有其依赖的插件文档树。
+升级仓库副本时保留日常步骤、验证范围、授权和文档落点的本地适配。不要为了统一措辞重写 vendored 包。宿主工具、模型和持久化方式按已安装 pstack 的运行时契约解析，不假定 Cursor 工具在其他宿主可用。`poteto-help` 未导入，因为此处没有其依赖的插件文档树。
 
 ## 专项技能
 

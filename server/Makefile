@@ -76,9 +76,10 @@ devshell:
 test:
 	uv run python -m apps.core.testing_runner
 
-# 只跑某个 app：make test-app APP=cmdb
-test-app:
-	uv run pytest apps/$(APP)/tests
+# 只跑指定 app，调试时显示实时输出。
+test-app test-debug:
+	$(if $(strip $(APP)),,$(error 请指定 APP，例如 make $@ APP=cmdb))
+	uv run pytest "apps/$(APP)/tests" $(if $(filter test-debug,$@),-s -v --no-cov)
 
 # 按 marker 过滤
 test-unit:
@@ -91,22 +92,17 @@ test-bdd:
 test-fast:
 	uv run pytest -m "not slow"
 
-# 调试：关掉覆盖率统计，输出更干净；可叠加路径 make test-debug APP=cmdb
-test-debug:
-	uv run pytest apps/$(APP)/tests --no-cov
-
 # 改了 migration 后重建测试库
 test-reset:
 	uv run pytest --create-db
 
 # 启动一次性 PostgreSQL 测试库(Docker),供本地跑 DB 相关用例
-# 注意: SQLite 因历史 migration 的全表重建语义无法从零构建,测试库须用 PostgreSQL
 TEST_DB_PORT ?= 55432
 test-db-up:
 	docker rm -f bklite-testdb 2>/dev/null || true
 	docker run -d --name bklite-testdb \
 		-e POSTGRES_PASSWORD=testpass -e POSTGRES_USER=postgres -e POSTGRES_DB=bklite \
-		-p $(TEST_DB_PORT):5432 postgres:15
+		-p 127.0.0.1:$(TEST_DB_PORT):5432 postgres:15
 	@echo "等待 PostgreSQL 就绪..."
 	@until docker exec bklite-testdb pg_isready -U postgres >/dev/null 2>&1; do sleep 1; done
 	@echo "测试库已就绪: localhost:$(TEST_DB_PORT)"
@@ -114,10 +110,10 @@ test-db-up:
 test-db-down:
 	docker rm -f bklite-testdb 2>/dev/null || true
 
-# 连到测试库跑全部用例(先 make test-db-up)
+# 连到测试库跑 Django 应用套件(先 make test-db-up)
 test-db:
 	DB_ENGINE=postgresql DB_NAME=bklite DB_USER=postgres DB_PASSWORD=testpass \
-		DB_HOST=localhost DB_PORT=$(TEST_DB_PORT) uv run pytest
+		DB_HOST=127.0.0.1 DB_PORT=$(TEST_DB_PORT) uv run pytest
 
 # CMDB e2e 字段漂移报告 —— 扫描 fixtures 跟 model schema 字段对齐
 # 用法:make e2e-drift-report(默认 markdown 到 stdout)

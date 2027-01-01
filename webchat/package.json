@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "npm run dev --workspace @webchat/demo",
     "build": "npm run build:core && npm run build:ui && npm run build:browser && npm run sync:web && npm run build:demo",
+    "build:check": "npm run build:core && npm run build:check --workspace @webchat/ui && npm run build:demo",
     "build:core": "npm run build --workspace @webchat/core",
     "build:ui": "npm run build --workspace @webchat/ui",
     "build:browser": "npm run build:browser --workspace @webchat/ui",
